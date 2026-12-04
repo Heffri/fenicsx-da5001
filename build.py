@@ -79,6 +79,39 @@ def read_chapters():
     return chs
 
 
+OFFICIAL_BASE = "https://jsdokken.com/dolfinx-tutorial/stable/"
+# Matching pages of the official FEniCSx tutorial (J. S. Dokken), per chapter.
+OFFICIAL = {
+    1: [("Solving the Poisson equation", "chapter1/fundamentals.html"),
+        ("Implementation", "chapter1/fundamentals_code.html"),
+        ("An overview of the FEniCS Project", "fem.html")],
+    2: [("Implementation of the Poisson problem (plotting with pyvista)", "chapter1/fundamentals_code.html"),
+        ("Deflection of a membrane: evaluating a function at points", "chapter1/membrane_code.html")],
+    3: [("Combining Dirichlet and Neumann conditions", "chapter3/neumann_dirichlet_code.html"),
+        ("Setting multiple Dirichlet conditions", "chapter3/multiple_dirichlet.html"),
+        ("Setting multiple Dirichlet, Neumann, and Robin conditions", "chapter3/robin_neumann_dirichlet.html"),
+        ("Singular Poisson problem (pure Neumann)", "chapter2/singular_poisson.html")],
+    4: [("Error control: computing convergence rates", "chapter4/convergence.html")],
+    5: [("Deflection of a membrane: making a mesh with Gmsh", "chapter1/membrane_code.html"),
+        ("Defining subdomains for different materials (reading meshes and tags)", "chapter3/subdomains.html"),
+        ("Using ParaView for visualization", "chapter1/membrane_paraview.html")],
+    6: [("The heat equation", "chapter2/heat_equation.html"),
+        ("Diffusion of a Gaussian function", "chapter2/diffusion_code.html"),
+        ("A known analytical solution", "chapter2/heat_code.html")],
+}
+
+
+def official_box(n):
+    links = OFFICIAL.get(n)
+    if not links:
+        return ""
+    items = "".join(f'<li><a href="{OFFICIAL_BASE}{u}">{t}</a></li>' for t, u in links)
+    return ('\n<aside class="note official"><p><strong>In the official FEniCSx tutorial.</strong> '
+            "The same topics, with complete programs and more examples, are in the official tutorial by J. S. Dokken. "
+            "It is the reference to keep after this course. This chapter explains the ideas for DA5001; the official pages show the full code:</p>"
+            f"<ul>{items}</ul></aside>\n")
+
+
 def build_chapter(ch, prev, nxt):
     n = ch["n"]
     title = f"Chapter {n}: {ch['title']} | {SITE}"
@@ -97,6 +130,7 @@ def build_chapter(ch, prev, nxt):
     elif toc:
         frag = toc + frag
     out.append(frag)
+    out.append(official_box(n))
     out.append(f'\n<div class="done-row"><label><input type="checkbox" data-done="ch{n:02d}"> Mark chapter {n} as done (saved in this browser only)</label></div>\n')
     out.append('<div class="pager">')
     if prev:
@@ -133,6 +167,7 @@ def build_index(chs):
         out.append("<p>Chapters will appear here.</p>")
     out.append("""</li>
 <li><b>Look up an error</b><p>Stuck on an error message? Search the <a href="errors.html">common errors</a> page.</p></li>
+<li><b>Go further</b><p>The <a href="https://jsdokken.com/dolfinx-tutorial/stable/">official FEniCSx tutorial</a> by J. S. Dokken is the reference: complete programs, many more problems, kept up to date with new FEniCSx versions. This site explains the parts the course needs; each chapter ends with links to the matching official pages.</p></li>
 </ol>
 </div></main>
 """)
