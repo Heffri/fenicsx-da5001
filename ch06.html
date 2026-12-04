@@ -84,7 +84,7 @@
 <pre class="frag"><code class="language-python">x = ufl.SpatialCoordinate(domain)
 space = ufl.exp(x[0]) * ufl.sin(ufl.pi * x[1])</code></pre>
 <p>Changing <code>t.value</code> changes \(f\) in every form that contains <code>t</code>. Boundary data are different. They live in the <code>Function</code> <code>uD</code>, which is filled by interpolation, and interpolation is not a UFL expression that remembers <code>t</code>. So you must call <code>uD.interpolate(...)</code> again in every step. A Python function that reads <code>t.value</code> when it is called does the job:</p>
-<pre class="frag"><code class="language-python">uD.interpolate(exact_numpy)           # new boundary values</code></pre>
+<pre class="frag"><code class="language-python">uD.interpolate(exact_numpy)  # new boundary values</code></pre>
 <aside class="note"><p>Why the difference? A UFL expression is a recipe that is evaluated when the form is assembled, so it sees the current value of a <code>Constant</code>. An interpolated <code>Function</code> is a table of numbers, computed once at the moment you call <code>interpolate</code>.</p></aside>
 </section>
 
@@ -93,9 +93,17 @@ space = ufl.exp(x[0]) * ufl.sin(ufl.pi * x[1])</code></pre>
 <p>Two test problems appear in this chapter. The first is a <em>hot wall plate</em>: the plate \((0,2)\times(0,1)\) starts at \(u=0\). From \(t=0\) the left side \(x=0\) is held at \(u=1\), the other three sides at \(u=0\), and \(f=0\). The run uses Backward Euler with \(\Delta t = 0.01\) for 50 steps (\(T=0.5\)) on an \(80\times 40\) triangle mesh with P1. The second problem, with a known exact solution, comes in the convergence section.</p>
 <p>The shortest way to code the loop uses the same <code>LinearProblem</code> as in <a href="ch01.html">Chapter 1</a>. You create it once, before the loop, and pass the existing function <code>uh</code> as the place for the answer:</p>
 <div class="walk">
-<div class="step"><pre><code class="language-python">problem = LinearProblem(a, L, bcs=[bc], u=uh,
-                        petsc_options={"ksp_type": "preonly", "pc_type": "lu"},
-                        petsc_options_prefix="heat1_")</code></pre><div class="why">The problem object stores the forms \(a\) and \(L\), the boundary condition and the solver choice. With <code>u=uh</code> every solve writes into the same <code>uh</code>. <code>petsc_options_prefix</code> is a required keyword in dolfinx 0.11; the prefix must be a string that is unique among your problems. <code>preonly</code> plus <code>lu</code> means: no iterations, a direct solve.</div></div>
+<div class="step"><pre><code class="language-python">problem = LinearProblem(
+    a,
+    L,
+    bcs=[bc],
+    u=uh,
+    petsc_options={
+        "ksp_type": "preonly",
+        "pc_type": "lu",
+    },
+    petsc_options_prefix="heat1_",
+)</code></pre><div class="why">The problem object stores the forms \(a\) and \(L\), the boundary condition and the solver choice. With <code>u=uh</code> every solve writes into the same <code>uh</code>. <code>petsc_options_prefix</code> is a required keyword in dolfinx 0.11; the prefix must be a string that is unique among your problems. <code>preonly</code> plus <code>lu</code> means: no iterations, a direct solve.</div></div>
 <div class="step"><pre><code class="language-python">problem.solve()
 u_n.x.array[:] = uh.x.array</code></pre><div class="why">Inside the loop: solve for \(u^{n+1}\), then copy it to <code>u_n</code> so that the next step starts from it. The forms refer to <code>u_n</code>, so nothing else has to be told about the new data.</div></div>
 </div>
@@ -123,7 +131,10 @@ solver.getPC().setType("lu")</code></pre><div class="why">The same choice as bef
     b_local.set(0.0)
 assemble_vector(b, L_form)</code></pre><div class="why">First set \(b\) to zero, then add the new contributions \((u^n + \Delta t f^{n+1}, \varphi_i)\). <code>assemble_vector</code> <em>adds</em> into the vector. If you skip the zeroing, old values stay and \(b\) piles up from step to step.</div></div>
 <div class="step"><pre><code class="language-python">apply_lifting(b, [a_form], bcs=[[bc]])</code></pre><div class="why">The boundary rows of the matrix were replaced by identity rows, but the unknowns next to the boundary still have couplings to boundary dofs in the original matrix. Those couplings multiply known values \(g\), so they belong on the right-hand side. Lifting subtracts \(a(g,\varphi_i)\) from \(b_i\) for the interior rows. The values \(g\) are read from <code>uD</code> at the moment of the call. This is why changing <code>uD</code> only affects the vector.</div></div>
-<div class="step"><pre><code class="language-python">b.ghostUpdate(addv=PETSc.InsertMode.ADD_VALUES, mode=PETSc.ScatterMode.REVERSE)</code></pre><div class="why">In a parallel run some dofs are shared with other MPI processes. This call adds the contributions that were computed on a neighbour back to the owner. On a single process it changes nothing, but leave it in so the code is correct in parallel.</div></div>
+<div class="step"><pre><code class="language-python">b.ghostUpdate(
+    addv=PETSc.InsertMode.ADD_VALUES,
+    mode=PETSc.ScatterMode.REVERSE,
+)</code></pre><div class="why">In a parallel run some dofs are shared with other MPI processes. This call adds the contributions that were computed on a neighbour back to the owner. On a single process it changes nothing, but leave it in so the code is correct in parallel.</div></div>
 <div class="step"><pre><code class="language-python">set_bc(b, [bc])</code></pre><div class="why">Writes the boundary values themselves into the boundary entries of \(b\), so that the identity rows of the matrix return \(u = g\) there. It must come after lifting and the ghost update: lifting and the ghost update would otherwise add to entries that <code>set_bc</code> has just set.</div></div>
 <div class="step"><pre><code class="language-python">solver.solve(b, uh.x.petsc_vec)
 uh.x.scatter_forward()</code></pre><div class="why">Solve \(A\xi = b\) and write the answer straight into the vector behind <code>uh</code>. <code>scatter_forward</code> updates ghost values in parallel. Then copy <code>uh</code> into <code>u_n</code> as before.</div></div>
@@ -161,9 +172,13 @@ max uh = 1.0000, mean uh = 0.1365</pre>
 <div class="step"><pre><code class="language-python">f = (2 * t + (ufl.pi**2 - 1) * (1 + t**2)) * space</code></pre><div class="why">The source as a UFL expression. <code>space</code> is \(e^x\sin\pi y\) built from <code>SpatialCoordinate</code> (see above) and <code>t</code> is the <code>fem.Constant</code>. Changing <code>t.value</code> changes \(f\) without recompiling.</div></div>
 <div class="step"><pre><code class="language-python">L_form = fem.form((u_n + dt * f) * v * ufl.dx)</code></pre><div class="why">\(L(v) = (u^n + \Delta t f^{n+1}, v)\), the right-hand side of the first section.</div></div>
 <div class="step"><pre><code class="language-python">def exact_numpy(xx):
-    return (1 + t.value**2) * np.exp(xx[0]) * np.sin(np.pi * xx[1])</code></pre><div class="why">The same formula as a NumPy function for <code>interpolate</code>. It reads <code>t.value</code> when it is called, so the same function gives the initial condition (at \(t=0\)), the boundary data at each later time and, at the end, the exact solution for the error.</div></div>
-<div class="step"><pre><code class="language-python">t.value = (n + 1) * dt_value          # time level n+1
-uD.interpolate(exact_numpy)           # new boundary values</code></pre><div class="why">Backward Euler evaluates \(f\) and \(g\) at the <em>new</em> time \(t_{n+1}\). Update both at the start of each step, before assembling the vector. If you forget the second line the boundary stays frozen at its initial values, and no error message tells you.</div></div>
+    return (
+        (1 + t.value**2)
+        * np.exp(xx[0])
+        * np.sin(np.pi * xx[1])
+    )</code></pre><div class="why">The same formula as a NumPy function for <code>interpolate</code>. It reads <code>t.value</code> when it is called, so the same function gives the initial condition (at \(t=0\)), the boundary data at each later time and, at the end, the exact solution for the error.</div></div>
+<div class="step"><pre><code class="language-python">t.value = (n + 1) * dt_value  # time level n+1
+uD.interpolate(exact_numpy)  # new boundary values</code></pre><div class="why">Backward Euler evaluates \(f\) and \(g\) at the <em>new</em> time \(t_{n+1}\). Update both at the start of each step, before assembling the vector. If you forget the second line the boundary stays frozen at its initial values, and no error message tells you.</div></div>
 </div>
 <p>The error is the maximum over all dofs at \(T=1\) of \(|u_h - u|\), where \(u\) is interpolated into \(V\) (the nodal error from <a href="ch04.html">Chapter 4</a>). Two settings are used: P2 on a \(32\times16\) mesh, where the space error is small, and P1 on a \(64\times 32\) mesh. The time step is halved four times. A real run printed:</p>
 <pre class="out">P2, 32x16
@@ -208,12 +223,31 @@ vtk.write_function(uh, 0.0)</code></pre><div class="why"><strong>VTKFile</strong
 <div class="walk">
 <div class="step"><pre><code class="language-python">grid = pyvista.UnstructuredGrid(*plot.vtk_mesh(V))
 grid.point_data["u"] = uh.x.array
-plotter = pyvista.Plotter(off_screen=True, window_size=(500, 300))</code></pre><div class="why"><code>plot.vtk_mesh(V)</code> turns mesh and dof layout into a pyvista grid. For P1 the dof values map directly to grid points. <code>off_screen=True</code> draws into memory without opening a window. After this you add the grid to the plotter with <code>add_mesh(grid, scalars="u", clim=[0.0, 1.0], ...)</code>.</div></div>
+plotter = pyvista.Plotter(
+    off_screen=True, window_size=(500, 300)
+)</code></pre><div class="why"><code>plot.vtk_mesh(V)</code> turns mesh and dof layout into a pyvista grid. For P1 the dof values map directly to grid points. <code>off_screen=True</code> draws into memory without opening a window. After this you add the grid to the plotter with <code>add_mesh(grid, scalars="u", clim=[0.0, 1.0], ...)</code>.</div></div>
 <div class="step"><pre><code class="language-python">grid.point_data["u"] = uh.x.array
-plotter.add_text(f"t = {t:.2f}", position="upper_left", font_size=10, name="clock")
+plotter.add_text(
+    f"t = {t:.2f}",
+    position="upper_left",
+    font_size=10,
+    name="clock",
+)
 return plotter.screenshot(return_img=True)</code></pre><div class="why">The body of a small helper that you call once per stored step: refresh the colours from the current <code>uh</code>, write the time on the picture, and return the picture as a NumPy array. <code>name="clock"</code> makes the new text replace the old one instead of stacking.</div></div>
-<div class="step"><pre><code class="language-python">images = [Image.fromarray(f).convert("P", palette=Image.ADAPTIVE, colors=32) for f in frames]
-images[0].save("heat.gif", save_all=True, append_images=images[1:], duration=100, loop=0, optimize=True)</code></pre><div class="why">After the loop: convert each array in the list <code>frames</code> to a Pillow image with a 32-colour palette, and save all of them as one GIF. <code>duration</code> is the time per frame in milliseconds, <code>loop=0</code> repeats forever.</div></div>
+<div class="step"><pre><code class="language-python">images = [
+    Image.fromarray(f).convert(
+        "P", palette=Image.ADAPTIVE, colors=32
+    )
+    for f in frames
+]
+images[0].save(
+    "heat.gif",
+    save_all=True,
+    append_images=images[1:],
+    duration=100,
+    loop=0,
+    optimize=True,
+)</code></pre><div class="why">After the loop: convert each array in the list <code>frames</code> to a Pillow image with a 32-colour palette, and save all of them as one GIF. <code>duration</code> is the time per frame in milliseconds, <code>loop=0</code> repeats forever.</div></div>
 </div>
 <p>The loop that fills <code>frames</code> stores a picture when <code>(n + 1) % 3 == 0</code>. For the hot wall plate (50 steps) this gives 17 frames including the initial state, and the run printed</p>
 <pre class="out">final time t = 0.50, max u = 1.0000, mean u = 0.1365
@@ -223,8 +257,13 @@ frames collected: 17</pre>
 <figure><img src="img/ch06_snapshots.png" alt="Three snapshots of the plate at t=0.02, 0.1 and 0.5 with colours from black to yellow, heat spreading from the left side" loading="lazy" width="1200" height="330"><figcaption>Snapshots at t = 0.02, 0.1 and 0.5 with the same colour range, made by copying <code>uh.x.array</code> at those times and drawing the three copies side by side.</figcaption></figure>
 <h3>A matplotlib alternative</h3>
 <p>A plot of \(u_h\) along a line at several times needs the values of \(u_h\) at points that are not dofs. <code>uh.eval</code> does this, but it needs for each point a cell that contains it. You find the cells with the bounding-box tree from <a href="ch02.html">Chapter 2</a>:</p>
-<pre class="frag"><code class="language-python">colliding = geometry.compute_colliding_cells(domain, cell_candidates, points)
-cells = np.array([colliding.links(i)[0] for i in range(len(points))], dtype=np.int32)  # first cell of each point</code></pre>
+<pre class="frag"><code class="language-python">colliding = geometry.compute_colliding_cells(
+    domain, cell_candidates, points
+)
+cells = np.array(
+    [colliding.links(i)[0] for i in range(len(points))],
+    dtype=np.int32,
+)  # first cell of each point</code></pre>
 <p>A point on a cell edge belongs to several cells, so the code takes the first one. Inside the loop, at the chosen times, store <code>uh.eval(points, cells).flatten()</code>, where <code>points</code> has three columns \((x, y, 0)\). Afterwards plot the stored arrays against \(x\) with <code>ax.plot</code>, one curve per time.</p>
 <aside class="note"><p>The plotter here is off screen because we want pictures, not a window. To look at one frame on your own screen, create a plotter without <code>off_screen=True</code> and call <code>plotter.show()</code>.</p></aside>
 </section>

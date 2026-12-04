@@ -170,7 +170,9 @@ cells at (0.5,0.5): [np.int32(17), np.int32(13), np.int32(21), np.int32(10), np.
 <p>The gradient of a P1 function is constant on each cell, so it lives naturally in a space of <em>piecewise constants</em>, called DG0 (discontinuous Galerkin, degree 0). There is one dof per cell and no continuity between cells. For a vector gradient we want a vector-valued DG0 space.</p>
 <div class="walk">
 <div class="step"><pre><code class="language-python">Wg = fem.functionspace(domain, ("DG", 0, (2,)))</code></pre><div class="why">Piecewise constant vectors with 2 components: one vector per cell, so the array has \(2\times32=64\) entries on the \(4\times4\) mesh.</div></div>
-<div class="step"><pre><code class="language-python">expr = fem.Expression(ufl.grad(q), Wg.element.interpolation_points)</code></pre><div class="why">A <code>fem.Expression</code> is a UFL formula (here \(\nabla q\)) together with the points where it should be evaluated. Passing the interpolation points of the target space says: evaluate where DG0 needs its values.</div></div>
+<div class="step"><pre><code class="language-python">expr = fem.Expression(
+    ufl.grad(q), Wg.element.interpolation_points
+)</code></pre><div class="why">A <code>fem.Expression</code> is a UFL formula (here \(\nabla q\)) together with the points where it should be evaluated. Passing the interpolation points of the target space says: evaluate where DG0 needs its values.</div></div>
 <div class="step"><pre><code class="language-python">dq.interpolate(expr)</code></pre><div class="why">Evaluate the expression and store the result in the Function <code>dq</code>. <code>dq.x.array.reshape(-1, 2)</code> then has one row \((\partial_xq,\partial_yq)\) per cell.</div></div>
 </div>
 <p>I used \(q=\) the P1 interpolant of \(x^2+3y\). Then \(\partial_y q=3\) on every cell (true: the check printed <code>True</code> for all 32 cells), and \(\partial_xq\) is the slope of the interpolated \(x^2\). For cell 0 (with vertices at \(x=0.75,1,1\)) the value is \((1-0.5625)/0.25=1.75\), versus the exact \(2x\) at the cell midpoint \(2\cdot0.9167=1.83\):</p>
@@ -195,7 +197,9 @@ second component all 3? True</pre>
 <h3>matplotlib</h3>
 <p>For P1 the dof coordinates and the vertex coordinates coincide in my test (the script printed <code>True</code> for <code>np.allclose(Xp, finer.geometry.x)</code>), so a triangulation can be built from the vertex arrays and the connectivity matrix and the values plotted:</p>
 <div class="walk">
-<div class="step"><pre><code class="language-python">tri = mtri.Triangulation(Xp[:, 0], Xp[:, 1], finer.geometry.dofmaps[0])</code></pre><div class="why">Triangulation from \(x\), \(y\) and the connectivity matrix: this is the point matrix and connectivity matrix of the lectures fed to matplotlib. Because it uses vertex data, only P1 values (one per vertex) fit. For higher degrees, plot the dof coordinates as a scatter, or evaluate the function on a grid as in the line plot below.</div></div>
+<div class="step"><pre><code class="language-python">tri = mtri.Triangulation(
+    Xp[:, 0], Xp[:, 1], finer.geometry.dofmaps[0]
+)</code></pre><div class="why">Triangulation from \(x\), \(y\) and the connectivity matrix: this is the point matrix and connectivity matrix of the lectures fed to matplotlib. Because it uses vertex data, only P1 values (one per vertex) fit. For higher degrees, plot the dof coordinates as a scatter, or evaluate the function on a grid as in the line plot below.</div></div>
 <div class="step"><pre><code class="language-python">cs = axs[0].tricontourf(tri, u1.x.array, levels=15)</code></pre><div class="why">Filled contour plot of the values over the triangulation. <code>axs[0]</code> is one panel of a matplotlib figure that you create. Remember to call <code>set_aspect("equal")</code> to keep squares square.</div></div>
 </div>
 <p>To plot along a line, make \(N\) points \((t,0.4,0)\), find cells and evaluate with the procedure of section 6.</p>

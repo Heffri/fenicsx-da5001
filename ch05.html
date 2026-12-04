@@ -36,10 +36,30 @@
 </ul>
 <p>The first argument is the MPI communicator (see <a href="ch02.html">chapter 2</a>); <code>MPI.COMM_WORLD</code> is the right choice for ordinary scripts. The cell type is <code>mesh.CellType.triangle</code> (the default in 2D), <code>quadrilateral</code>, <code>tetrahedron</code> (the default in 3D) or <code>hexahedron</code>. For triangles the option <code>diagonal</code> chooses how each little square is cut: <code>right</code> (default), <code>left</code>, <code>crossed</code> (four triangles per square, with an extra vertex in the middle) and others.</p>
 <div class="walk">
-<div class="step"><pre><code class="language-python">rect = mesh.create_rectangle(comm, [np.array([0.0, 0.0]), np.array([2.0, 1.0])], [2 * N, N], mesh.CellType.triangle)</code></pre><div class="why">A rectangle \((0,2)\times(0,1)\). The list <code>[2 * N, N]</code> is the number of cells in the \(x\) and \(y\) directions. The rectangle is twice as wide as high, so \(2N\times N\) cells makes every little square exactly \(1/N\) wide and high. This is the layout used for the rectangle example in <a href="ch01.html">chapter 1</a> and <a href="ch04.html">chapter 4</a>. You choose <code>comm</code>, <code>N</code> and the imports.</div></div>
-<div class="step"><pre><code class="language-python">stretched = mesh.create_rectangle(comm, [np.array([0.0, 0.0]), np.array([2.0, 1.0])], [N, N], mesh.CellType.triangle)</code></pre><div class="why">The same rectangle with \(N\times N\) cells: each square is now \(2/N\) wide and \(1/N\) high, so the triangles are stretched sideways.</div></div>
-<div class="step"><pre><code class="language-python">crossed = mesh.create_unit_square(comm, 4, 4, diagonal=mesh.DiagonalType.crossed)</code></pre><div class="why">Each little square is cut by both diagonals into four triangles. The crossing point is a new vertex.</div></div>
-<div class="step"><pre><code class="language-python">box = mesh.create_box(comm, [np.array([0.0, 0.0, 0.0]), np.array([2.0, 1.0, 1.0])], [4, 2, 2], mesh.CellType.hexahedron)</code></pre><div class="why">A box with corners given by 3-component arrays and \(4\cdot2\cdot2=16\) hexahedra. With <code>tetrahedron</code> every small box is cut into 6 tetrahedra.</div></div>
+<div class="step"><pre><code class="language-python">rect = mesh.create_rectangle(
+    comm,
+    [np.array([0.0, 0.0]), np.array([2.0, 1.0])],
+    [2 * N, N],
+    mesh.CellType.triangle,
+)</code></pre><div class="why">A rectangle \((0,2)\times(0,1)\). The list <code>[2 * N, N]</code> is the number of cells in the \(x\) and \(y\) directions. The rectangle is twice as wide as high, so \(2N\times N\) cells makes every little square exactly \(1/N\) wide and high. This is the layout used for the rectangle example in <a href="ch01.html">chapter 1</a> and <a href="ch04.html">chapter 4</a>. You choose <code>comm</code>, <code>N</code> and the imports.</div></div>
+<div class="step"><pre><code class="language-python">stretched = mesh.create_rectangle(
+    comm,
+    [np.array([0.0, 0.0]), np.array([2.0, 1.0])],
+    [N, N],
+    mesh.CellType.triangle,
+)</code></pre><div class="why">The same rectangle with \(N\times N\) cells: each square is now \(2/N\) wide and \(1/N\) high, so the triangles are stretched sideways.</div></div>
+<div class="step"><pre><code class="language-python">crossed = mesh.create_unit_square(
+    comm, 4, 4, diagonal=mesh.DiagonalType.crossed
+)</code></pre><div class="why">Each little square is cut by both diagonals into four triangles. The crossing point is a new vertex.</div></div>
+<div class="step"><pre><code class="language-python">box = mesh.create_box(
+    comm,
+    [
+        np.array([0.0, 0.0, 0.0]),
+        np.array([2.0, 1.0, 1.0]),
+    ],
+    [4, 2, 2],
+    mesh.CellType.hexahedron,
+)</code></pre><div class="why">A box with corners given by 3-component arrays and \(4\cdot2\cdot2=16\) hexahedra. With <code>tetrahedron</code> every small box is cut into 6 tetrahedra.</div></div>
 <div class="step"><pre><code class="language-python">tdim = m.topology.dim
 ncells = m.topology.index_map(tdim).size_local
 nverts = m.topology.index_map(0).size_local</code></pre><div class="why"><code>topology.dim</code> is the dimension of the cells (1, 2 or 3). <code>topology.index_map(d)</code> describes the numbering of entities of dimension \(d\): 0 are vertices, 1 are edges, 2 are faces. <code>size_local</code> counts the ones this process owns; in a serial run that is all of them. Here <code>m</code> is any mesh you made above.</div></div>
@@ -77,9 +97,22 @@ topological dimension : 2   geometric dimension: 2</pre>
 <p>Nine vertices, eight triangles, three vertex numbers per triangle. The <em>topological</em> dimension is the dimension of the cells; the <em>geometric</em> dimension is the number of coordinates a point needs. They agree for an ordinary flat mesh.</p>
 <p>To make a mesh from your own arrays use <code>mesh.create_mesh(comm, cells, element, points)</code>. The example here is a trapezoid with parallel sides of length 4 (bottom) and 2 (top), height 1: five points and three triangles.</p>
 <div class="walk">
-<div class="step"><pre><code class="language-python">P = np.array([[0.0, 0.0], [2.0, 0.0], [4.0, 0.0], [1.0, 1.0], [3.0, 1.0]], dtype=np.float64)</code></pre><div class="why">The point matrix \(P\): points 0, 1, 2 along the bottom, points 3 and 4 on the top. The type should be <code>float64</code>.</div></div>
-<div class="step"><pre><code class="language-python">T = np.array([[0, 1, 3], [1, 4, 3], [1, 2, 4]], dtype=np.int64)</code></pre><div class="why">The connectivity matrix \(T\): each row is one triangle, three row numbers of \(P\). Each triangle is listed counter-clockwise, which is a good habit (the area formula then gives positive values). The cells should be <code>int64</code>.</div></div>
-<div class="step"><pre><code class="language-python">element = basix.ufl.element("Lagrange", "triangle", 1, shape=(2,))
+<div class="step"><pre><code class="language-python">P = np.array(
+    [
+        [0.0, 0.0],
+        [2.0, 0.0],
+        [4.0, 0.0],
+        [1.0, 1.0],
+        [3.0, 1.0],
+    ],
+    dtype=np.float64,
+)</code></pre><div class="why">The point matrix \(P\): points 0, 1, 2 along the bottom, points 3 and 4 on the top. The type should be <code>float64</code>.</div></div>
+<div class="step"><pre><code class="language-python">T = np.array(
+    [[0, 1, 3], [1, 4, 3], [1, 2, 4]], dtype=np.int64
+)</code></pre><div class="why">The connectivity matrix \(T\): each row is one triangle, three row numbers of \(P\). Each triangle is listed counter-clockwise, which is a good habit (the area formula then gives positive values). The cells should be <code>int64</code>.</div></div>
+<div class="step"><pre><code class="language-python">element = basix.ufl.element(
+    "Lagrange", "triangle", 1, shape=(2,)
+)
 domain = mesh.create_mesh(MPI.COMM_WORLD, T, element, P)</code></pre><div class="why">The <em>coordinate element</em> tells DOLFINx how the reference triangle is mapped to a real triangle: Lagrange degree 1 (straight edges), triangle cells, and <code>shape=(2,)</code>, which means that points have 2 components. Then <code>create_mesh</code> builds the mesh. You add the imports and any printing.</div></div>
 <div class="step"><pre><code class="language-python">X = domain.geometry.x[domain.geometry.dofmaps[0]]</code></pre><div class="why">Indexing <code>geometry.x</code> with the cell table gives, for every cell, its three corner points, with no loop. The result has shape (cells, 3, 3): cell, corner, coordinate. This is also the basis of the quality measures in <a href="#quality">section 7</a>.</div></div>
 </div>
@@ -107,10 +140,19 @@ signed areas: [1. 1. 1.]  total area: 3.0</pre>
 <p>Many interesting domains are a simple one with a piece removed. Strategy: make a fine rectangle, compute the midpoint of every cell, throw away the cells whose midpoint is in the unwanted region, and keep the rest as a new mesh. The same recipe gives a plate with a hole (remove the middle cells) or a T-shape.</p>
 <p>Here the domain is \(\Omega=(-1,1)^2\) with the fourth quadrant \(\{x>0,\,y<0\}\) removed, an L. For parameter \(N\) we use \(2N\times2N\) cells for the full square and delete the quarter in the fourth quadrant.</p>
 <div class="walk">
-<div class="step"><pre><code class="language-python">mid = mesh.compute_midpoints(square, tdim, np.arange(square.topology.index_map(tdim).size_local, dtype=np.int32))</code></pre><div class="why"><code>compute_midpoints(mesh, dim, entities)</code> returns the centre of each listed entity; here every cell (numbered \(0,1,\dots\) as <code>int32</code>). <code>square</code> is your fine square, made with <code>create_rectangle</code> as in section 1.</div></div>
+<div class="step"><pre><code class="language-python">mid = mesh.compute_midpoints(
+    square,
+    tdim,
+    np.arange(
+        square.topology.index_map(tdim).size_local,
+        dtype=np.int32,
+    ),
+)</code></pre><div class="why"><code>compute_midpoints(mesh, dim, entities)</code> returns the centre of each listed entity; here every cell (numbered \(0,1,\dots\) as <code>int32</code>). <code>square</code> is your fine square, made with <code>create_rectangle</code> as in section 1.</div></div>
 <div class="step"><pre><code class="language-python">inside_cut = (mid[:, 0] &gt; 0) &amp; (mid[:, 1] &lt; 0)
 keep = np.flatnonzero(~inside_cut).astype(np.int32)</code></pre><div class="why">A Boolean array that is true for cells in the removed quadrant, and the numbers of all other cells. A cell midpoint is strictly inside or outside the cut quadrant, never on its border, so plain <code>&gt;</code> and <code>&lt;</code> are safe. For \(N=4\) the square has 128 triangles, 32 of them are cut, 96 are kept.</div></div>
-<div class="step"><pre><code class="language-python">domain, cell_map, vertex_map, geom_map = mesh.create_submesh(square, tdim, keep)</code></pre><div class="why"><code>create_submesh</code> builds a new mesh from the chosen cells and also returns maps from the new numbering back to the old one (objects of type <code>EntityMap</code>). If you only need the new mesh, <code>domain</code>, ignore the other three.</div></div>
+<div class="step"><pre><code class="language-python">domain, cell_map, vertex_map, geom_map = (
+    mesh.create_submesh(square, tdim, keep)
+)</code></pre><div class="why"><code>create_submesh</code> builds a new mesh from the chosen cells and also returns maps from the new numbering back to the old one (objects of type <code>EntityMap</code>). If you only need the new mesh, <code>domain</code>, ignore the other three.</div></div>
 <div class="step"><pre><code class="language-python">domain.topology.create_connectivity(fdim, tdim)
 bfacets = mesh.exterior_facet_indices(domain.topology)</code></pre><div class="why">In 2D a <em>facet</em> is an edge. <code>exterior_facet_indices</code> returns the facets that belong to exactly one cell, which are exactly the boundary facets. To know which cells a facet belongs to, DOLFINx needs the facet-to-cell connectivity first; <code>create_connectivity</code> builds it. Here <code>fdim = tdim - 1 = 1</code>. The L has perimeter 8 and \(h=0.25\), hence 32 boundary facets.</div></div>
 </div>
@@ -123,7 +165,9 @@ exterior facets: 32</pre>
 <h3>Solving on the L</h3>
 <p>Once you have the mesh, the rest of the program is the recipe from <a href="ch01.html">chapter 1</a> and <a href="ch03.html">chapter 3</a>. Nothing in it knows the domain is an L. As a test problem take Laplace's equation, \(-\Delta u=0\) in \(\Omega\), with \(u=g\) on \(\partial\Omega\), where \(g\) is the trace of the known function \(u=r^{2/3}\sin(2\theta/3)\) and \(\theta\in[0,3\pi/2]\) runs round the L. This function is not smooth at the re-entrant corner (the origin), which makes it a classic test. Write the exact solution as a Python function of the point array and use it for the boundary values and the error, as in <a href="ch04.html">chapter 4</a>.</p>
 <p>The angle needs care. NumPy's <code>arctan2(y, x)</code> returns values in \((-\pi,\pi]\), so you must add \(2\pi\) below the \(x\)-axis. A line of the form</p>
-<pre class="frag"><code class="language-python">theta = np.where(theta &lt; -1e-9, theta + 2 * np.pi, theta)</code></pre>
+<pre class="frag"><code class="language-python">theta = np.where(
+    theta &lt; -1e-9, theta + 2 * np.pi, theta
+)</code></pre>
 <p>has a tolerance for a reason: boundary points on the positive \(x\)-axis carry round-off such as \(y=-10^{-17}\). With a plain test <code>theta &lt; 0</code> they would get \(\theta\approx2\pi\) instead of \(0\), and the boundary data is wrong there.</p>
 <aside class="warn"><p><strong>Common error:</strong> a convergence study on the L that does not converge. In the test run, with the tolerance the \(L^2\) error with P1 was \(1.6\cdot10^{-2}\) on the 96-cell mesh and \(6.7\cdot10^{-3}\) on the 384-cell mesh. With plain <code>theta &lt; 0</code> it was \(2.18\cdot10^{-1}\) and \(1.21\cdot10^{-1}\) on the same two meshes, about 18 times larger, and \(2.15\cdot10^{-1}\) on the \(N=8\) mesh (384 cells too), which is no better than the coarse one. If a convergence study is flat or the error is large, look at the data first, not at the solver.</p></aside>
 </section>
@@ -142,7 +186,9 @@ out = here / "ch05_out"
 fname = out / "lshape.xdmf"</code></pre><div class="why"><code>__file__</code> is the path of the script. Taking its folder makes the output go next to the script, whatever folder the terminal is in. A bare name such as <code>"lshape.xdmf"</code> would be looked up in the terminal's current folder instead (see <a href="#errors">common errors</a>). Create the folder once with <code>out.mkdir(exist_ok=True)</code>.</div></div>
 <div class="step"><pre><code class="language-python">domain.name = "plate"</code></pre><div class="why">The default name is <code>mesh</code>. Setting it before writing imitates files made elsewhere.</div></div>
 <div class="step"><pre><code class="language-python">facets = np.sort(bfacets)
-values = np.where(np.isin(facets, left), 7, 1).astype(np.int32)
+values = np.where(np.isin(facets, left), 7, 1).astype(
+    np.int32
+)
 ft = mesh.meshtags(domain, 1, facets, values)</code></pre><div class="why">A <em>mesh tag</em> attaches an integer to each entity in a list, here the boundary facets: value 7 on the left side \(x=-1\), value 1 on the others (<code>left</code> comes from <code>locate_entities_boundary</code>, see <a href="ch03.html">chapter 3</a>). <code>meshtags(domain, dim, indices, values)</code> asks for sorted indices and <code>int32</code> values. Afterwards give the tags a name of their own with <code>ft.name = "facet_tags"</code>; you need it again when reading.</div></div>
 <div class="step"><pre><code class="language-python">with io.XDMFFile(comm, str(fname), "w") as xdmf:
     xdmf.write_mesh(domain)
@@ -163,7 +209,9 @@ ft = mesh.meshtags(domain, 1, facets, values)</code></pre><div class="why">A <em
     mesh2.topology.create_connectivity(1, 2)</code></pre><div class="why">Reading: <code>read_mesh(name=...)</code> must be given the name stored in the file. Before reading facet tags the mesh needs its facet-to-cell connectivity, in 2D <code>create_connectivity(1, 2)</code>; without it you get an error about a missing <code>IndexMap</code>.</div></div>
 <div class="step"><pre><code class="language-python">    ft2 = xdmf.read_meshtags(mesh2, name="facet_tags")</code></pre><div class="why">Still inside the same <code>with</code> block (the indentation matters). The tags come back as a <code>MeshTags</code> object, attached to the mesh you just read.</div></div>
 <div class="step"><pre><code class="language-python">ds = ufl.Measure("ds", domain=mesh2, subdomain_data=ft2)
-length = fem.assemble_scalar(fem.form(fem.Constant(mesh2, 1.0) * ds(7)))</code></pre><div class="why">A check that the tags survived: \(\int_{\Gamma_7}1\,ds\) is the length of the side tagged 7, which is 2 (the left side of the L). The measure <code>ds(7)</code> restricts the boundary integral to facets with value 7.</div></div>
+length = fem.assemble_scalar(
+    fem.form(fem.Constant(mesh2, 1.0) * ds(7))
+)</code></pre><div class="why">A check that the tags survived: \(\int_{\Gamma_7}1\,ds\) is the length of the side tagged 7, which is 2 (the left side of the L). The measure <code>ds(7)</code> restricts the boundary integral to facets with value 7.</div></div>
 </div>
 <pre class="out">cells before/after : 96 96
 tag 7 facets before/after: 8 8
@@ -178,11 +226,20 @@ length of side tagged 7: 2.0</pre>
 flat mesh stored with z = 0 has gdim = 3
 after dropping the z column gdim = 2</pre>
 <p>The repair is to rebuild the mesh with <code>create_mesh</code> from the first two columns of the points, the cell table, and an element with <code>shape=(2,)</code>:</p>
-<pre class="frag"><code class="language-python">fixed = mesh.create_mesh(comm, cells, basix.ufl.element("Lagrange", "triangle", 1, shape=(2,)), P3[:, :2])</code></pre>
+<pre class="frag"><code class="language-python">fixed = mesh.create_mesh(
+    comm,
+    cells,
+    basix.ufl.element(
+        "Lagrange", "triangle", 1, shape=(2,)
+    ),
+    P3[:, :2],
+)</code></pre>
 <p>Here <code>P3</code> holds the three-column points, <code>geometry.x</code> of the mesh you read, and <code>cells</code> is its <code>geometry.dofmaps[0]</code> converted with <code>.astype(np.int64)</code>.</p>
 <h3 id="solution-files">Writing a solution</h3>
 <p>A function is written after the mesh. Set <code>uh.name = "u"</code> first; the default name of a function is <code>f</code>, which is confusing in ParaView.</p>
-<pre class="frag"><code class="language-python">with io.XDMFFile(comm, str(out / "u.xdmf"), "w") as xdmf:
+<pre class="frag"><code class="language-python">with io.XDMFFile(
+    comm, str(out / "u.xdmf"), "w"
+) as xdmf:
     xdmf.write_mesh(mesh2)
     xdmf.write_function(uh)</code></pre>
 <p>A second route is <code>io.VTXWriter</code>, convenient for time series:</p>
@@ -208,8 +265,12 @@ after dropping the z column gdim = 2</pre>
 <div class="step"><pre><code class="language-python">fine2, parent_cell, parent_facet = mesh.refine(domain)</code></pre><div class="why">Same, with the parent information. The new mesh again has 384 cells, and the first new cell came from cell 0 of the old mesh.</div></div>
 <div class="step"><pre><code class="language-python">dom.topology.create_entities(1)
 dom.topology.create_connectivity(td, 1)</code></pre><div class="why">Before you can ask for edges of cells, the edges must exist and be connected to the cells. <code>td</code> is the cell dimension, 2.</div></div>
-<div class="step"><pre><code class="language-python">near = np.flatnonzero(np.hypot(mids[:, 0], mids[:, 1]) &lt; radius).astype(np.int32)
-edges = mesh.compute_incident_entities(dom.topology, near, td, 1)</code></pre><div class="why">Choose the cells whose midpoint (<code>mids</code>, from <code>compute_midpoints</code> as in section 3) is closer than <code>radius</code> to the corner at the origin. <code>compute_incident_entities(topology, entities, d0, d1)</code> turns a list of entities of dimension <code>d0</code> (cells, dimension 2) into the entities of dimension <code>d1</code> (edges, dimension 1) that belong to them.</div></div>
+<div class="step"><pre><code class="language-python">near = np.flatnonzero(
+    np.hypot(mids[:, 0], mids[:, 1]) &lt; radius
+).astype(np.int32)
+edges = mesh.compute_incident_entities(
+    dom.topology, near, td, 1
+)</code></pre><div class="why">Choose the cells whose midpoint (<code>mids</code>, from <code>compute_midpoints</code> as in section 3) is closer than <code>radius</code> to the corner at the origin. <code>compute_incident_entities(topology, entities, d0, d1)</code> turns a list of entities of dimension <code>d0</code> (cells, dimension 2) into the entities of dimension <code>d1</code> (edges, dimension 1) that belong to them.</div></div>
 <div class="step"><pre><code class="language-python">new, _, _ = mesh.refine(dom, edges)</code></pre><div class="why">Splits the marked edges, and splits neighbouring triangles as needed so that the mesh stays conforming (no vertex sits in the middle of a neighbour's edge). The two underscores discard the parent information.</div></div>
 </div>
 <p>Repeating the local step twice (radius 0.5, then 0.25) gave:</p>
@@ -235,11 +296,18 @@ L2 error, local 2 (264)   : 3.4398e-03</pre>
 where \(I_h\) is the nodal interpolant and \(h\) the largest cell diameter. The constant \(C\) depends on the <em>shape regularity</em> of the cells: it grows when the smallest angle gets small, and the theory also breaks down when an angle approaches \(180^\circ\). A skinny triangle is a bad triangle. It also hurts the linear solve: the stiffness matrix gets a larger condition number, so iterative solvers need more steps and round-off matters more.</p>
 <p>We compute the angles directly from the coordinates with NumPy. (<code>pyvista</code> has a <code>cell_quality</code> filter, but it did not give usable values on these grids, so use the formulas below.) The test meshes are two \(10\times10\) unit squares. In the second, every interior vertex was moved by a random shift of up to 0.04 in each coordinate, while the cell size is 0.1.</p>
 <div class="walk">
-<div class="step"><pre><code class="language-python">X = domain.geometry.x[domain.geometry.dofmaps[0]][:, :, :2]</code></pre><div class="why">The corners of every triangle, two coordinates each: shape (cells, 3, 2).</div></div>
+<div class="step"><pre><code class="language-python">X = domain.geometry.x[domain.geometry.dofmaps[0]][
+    :, :, :2
+]</code></pre><div class="why">The corners of every triangle, two coordinates each: shape (cells, 3, 2).</div></div>
 <div class="step"><pre><code class="language-python">a = X[:, (k + 1) % 3] - X[:, k]
 b = X[:, (k + 2) % 3] - X[:, k]
-cosang = np.sum(a * b, axis=1) / (np.linalg.norm(a, axis=1) * np.linalg.norm(b, axis=1))</code></pre><div class="why">At corner \(k\) (take \(k=0,1,2\) in a loop), the two edge vectors \(a\) and \(b\) leave the corner. The angle \(\alpha\) between them satisfies \(\cos\alpha=\dfrac{a\cdot b}{\|a\|\,\|b\|}\), computed for all triangles at once. <code>np.arccos</code> and <code>np.degrees</code> then give degrees; clip the cosine to \([-1,1]\) first so round-off cannot push it outside. Edge lengths are <code>np.linalg.norm</code> of the same differences.</div></div>
-<div class="step"><pre><code class="language-python">x[interior, :2] += rng.uniform(-0.04, 0.04, size=(interior.sum(), 2))</code></pre><div class="why">Here <code>x = jittered.geometry.x</code>, <code>rng = np.random.default_rng(1)</code> (seeded, so you can reproduce the numbers) and <code>interior</code> is a Boolean array marking vertices not on the boundary, found with <code>np.isclose</code> and not <code>==</code>, because coordinates carry round-off. <code>geometry.x</code> can be changed in place.</div></div>
+cosang = np.sum(a * b, axis=1) / (
+    np.linalg.norm(a, axis=1)
+    * np.linalg.norm(b, axis=1)
+)</code></pre><div class="why">At corner \(k\) (take \(k=0,1,2\) in a loop), the two edge vectors \(a\) and \(b\) leave the corner. The angle \(\alpha\) between them satisfies \(\cos\alpha=\dfrac{a\cdot b}{\|a\|\,\|b\|}\), computed for all triangles at once. <code>np.arccos</code> and <code>np.degrees</code> then give degrees; clip the cosine to \([-1,1]\) first so round-off cannot push it outside. Edge lengths are <code>np.linalg.norm</code> of the same differences.</div></div>
+<div class="step"><pre><code class="language-python">x[interior, :2] += rng.uniform(
+    -0.04, 0.04, size=(interior.sum(), 2)
+)</code></pre><div class="why">Here <code>x = jittered.geometry.x</code>, <code>rng = np.random.default_rng(1)</code> (seeded, so you can reproduce the numbers) and <code>interior</code> is a Boolean array marking vertices not on the boundary, found with <code>np.isclose</code> and not <code>==</code>, because coordinates carry round-off. <code>geometry.x</code> can be changed in place.</div></div>
 </div>
 <p>The last column below is the condition number of the P1 stiffness matrix \(A_{ij}=(\nabla\varphi_j,\nabla\varphi_i)\) with the boundary rows and columns removed, computed as a dense array with <code>np.linalg.cond</code>.</p>
 <pre class="out">            min angle  max angle  min edge  max edge   cond(A)

@@ -13,7 +13,7 @@ Stdlib only. It reads `parts/chNN.html` (chapter body fragments) and `parts/erro
 ## Layout
 
 - `parts/` sources: fragments and error lists. Edit these, not the generated pages. Files starting with `_` (for example `_demo.html`) are ignored.
-- `assets/site.css`, `assets/site.js` styling and behaviour (KaTeX, highlight.js, copy buttons on shell commands only, walkthrough highlighting, done ticks, theme toggle, error filter).
+- `assets/site.css`, `assets/site.js` styling and behaviour (KaTeX, highlight.js, copy buttons on shell commands and code boxes, long code lines wrap, walkthrough highlighting, done ticks, theme toggle, error filter).
 - `img/` figures produced by running the programs.
 - `index.html`, `ch*.html`, `errors.html` generated. Commit them.
 - `setup/` the install guide, placed here by hand.

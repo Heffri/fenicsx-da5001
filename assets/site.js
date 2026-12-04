@@ -18,7 +18,7 @@ function setupTheme(){
   });
 }
 
-/* copy buttons: shell commands only, never Python code */
+/* copy buttons: a Copy button on shell commands, and a small one on every Python code box */
 function copyText(text,btn){
   function ok(){var o=btn.textContent;btn.textContent="Copied";setTimeout(function(){btn.textContent=o},1400)}
   function fallback(){var t=document.createElement("textarea");t.value=text;t.style.position="fixed";t.style.opacity="0";document.body.appendChild(t);t.select();try{document.execCommand("copy");ok()}catch(e){}document.body.removeChild(t)}
@@ -33,6 +33,17 @@ function setupCode(){
     var b=document.createElement("button");b.type="button";b.className="copy";b.textContent="Copy";
     b.addEventListener("click",function(){copyText(pre.innerText.replace(/\n$/,""),b)});
     box.appendChild(b);wrap.appendChild(box);
+  });
+}
+
+function setupCodeCopy(){
+  document.querySelectorAll("pre.frag, .walk .step > pre").forEach(function(pre){
+    var code=pre.querySelector("code")||pre;
+    var b=document.createElement("button");b.type="button";b.className="codecopy";b.textContent="Copy";
+    b.setAttribute("aria-label","Copy this code");
+    b.addEventListener("click",function(e){e.stopPropagation();copyText(code.innerText.replace(/\n$/,""),b)});
+    b.addEventListener("keydown",function(e){e.stopPropagation()});
+    pre.appendChild(b);
   });
 }
 
@@ -85,7 +96,7 @@ function highlight(){
 
 document.addEventListener("DOMContentLoaded",function(){
   setupTheme();setupDone();setupFilter();setupWalk();
-  setupCode();
+  setupCode();setupCodeCopy();
   var CDN="https://cdn.jsdelivr.net/npm/";
   loadScript(CDN+"@highlightjs/cdn-assets@11.9.0/highlight.min.js",highlight);
   if(document.querySelector("main")){

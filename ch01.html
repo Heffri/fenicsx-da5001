@@ -134,7 +134,9 @@ x[0] (all x-coordinates): [0.  0.5 2. ]
 <p>These print <code>[0.5 1.  0. ]</code> (column 1, all rows: the second point) and <code>[0.  0.5]</code> (row 0, first two entries). In <code>a[row, col]</code> a colon means "all".</p>
 <p>Two more everyday tools. An <span class="term">f-string</span> such as <code>f"dofs: {ndofs}"</code> inserts the value of a variable, and <code>{err:.3e}</code> prints a number in scientific notation with three decimals. And printing is guarded so that only one process speaks:</p>
 <pre class="frag"><code class="language-python">if comm.rank == 0:
-    print(f"cells: {domain.topology.index_map(tdim).size_global}")</code></pre>
+    print(
+        f"cells: {domain.topology.index_map(tdim).size_global}"
+    )</code></pre>
 <p>Without the guard, a run with several MPI processes prints every line once per process (section 5).</p>
 </section>
 
@@ -143,7 +145,12 @@ x[0] (all x-coordinates): [0.  0.5 2. ]
 <p>A complete Poisson program for our problem is about sixty lines. Below, each step is one short piece with the reason it exists, in the order the program uses them. The glue between the pieces is left for you to write: the import block, choosing the mesh size <code>N</code> and the degree, building the solver object from its parts, the printing, and the error measurement. <em>Writing it yourself is the point of the exercise.</em> The imports you need follow from section 2: <code>MPI</code> from <code>mpi4py</code>, <code>numpy</code>, <code>ufl</code>, <code>pyvista</code>, from <code>dolfinx</code> the modules <code>mesh</code>, <code>fem</code> and <code>plot</code>, and the class <code>LinearProblem</code> from <code>dolfinx.fem.petsc</code>.</p>
 
 <div class="walk">
-<div class="step"><pre><code class="language-python">domain = mesh.create_rectangle(comm, [np.array([0.0, 0.0]), np.array([2.0, 1.0])], [2 * N, N], mesh.CellType.triangle)</code></pre>
+<div class="step"><pre><code class="language-python">domain = mesh.create_rectangle(
+    comm,
+    [np.array([0.0, 0.0]), np.array([2.0, 1.0])],
+    [2 * N, N],
+    mesh.CellType.triangle,
+)</code></pre>
 <div class="why"><p>Builds the triangulation. The first argument is the communicator. Then come the two opposite corners of the rectangle, then the number of cells in each direction (here \(2N\) by \(N\), so the small rectangles are about square), then the cell type. Each small rectangle is split into two triangles, so \(N=8\) gives \(16\cdot 8\cdot 2=256\) cells. The result, a <code>Mesh</code>, is the discrete \(\Omega\).</p></div></div>
 
 <div class="step"><pre><code class="language-python">V = fem.functionspace(domain, ("Lagrange", 1))</code></pre>
@@ -177,7 +184,11 @@ v = ufl.TestFunction(V)
 x = ufl.SpatialCoordinate(domain)</code></pre>
 <div class="why"><p><code>u</code> and <code>v</code> are symbols, not numbers: the unknown and the test function. <code>x</code> is a symbolic vector of coordinates. Inside forms use <code>x[0]</code> and <code>x[1]</code>, never the <code>x</code> of a NumPy lambda.</p></div></div>
 
-<div class="step"><pre><code class="language-python">f = (ufl.pi**2 - 1) * ufl.exp(x[0]) * ufl.sin(ufl.pi * x[1])</code></pre>
+<div class="step"><pre><code class="language-python">f = (
+    (ufl.pi**2 - 1)
+    * ufl.exp(x[0])
+    * ufl.sin(ufl.pi * x[1])
+)</code></pre>
 <div class="why"><p>The source term \(f\) written with <code>ufl.exp</code> and <code>ufl.sin</code>. It is a symbolic expression, evaluated inside the integral when the form is assembled. This is where a sign mistake does the most damage (section 4).</p></div></div>
 
 <div class="step"><pre><code class="language-python">a = ufl.inner(ufl.grad(u), ufl.grad(v)) * ufl.dx
@@ -191,7 +202,11 @@ petsc_options_prefix="rect_")</code></pre>
 <div class="step"><pre><code class="language-python">uh = problem.solve()</code></pre>
 <div class="why"><p>Here <code>problem</code> is the <code>LinearProblem</code> object. <code>solve()</code> assembles the matrix and vector, applies the Dirichlet condition, solves, and returns the discrete solution \(u_h\) as a <code>Function</code> on <code>V</code>.</p></div></div>
 
-<div class="step"><pre><code class="language-python">print("shape of uh.x.array:", uh.x.array.shape, type(uh.x.array).__name__)</code></pre>
+<div class="step"><pre><code class="language-python">print(
+    "shape of uh.x.array:",
+    uh.x.array.shape,
+    type(uh.x.array).__name__,
+)</code></pre>
 <div class="why"><p>Shows what a solution is: <code>uh.x.array</code> is an ordinary NumPy array with one entry per dof. For our run it printed <code>(153,)</code> and <code>ndarray</code>. These are the \(\xi_j\) of section 1, so everything NumPy can do (maximum, differences, slicing) works on a solution. Dof order is <em>not</em> vertex order, so entry number \(j\) is not "vertex number \(j\)".</p></div></div>
 
 <div class="step"><pre><code class="language-python">ndofs = V.dofmap.index_map.size_global</code></pre>
@@ -204,7 +219,9 @@ petsc_options_prefix="rect_")</code></pre>
 <h3>Plotting</h3>
 <p>pyvista draws the mesh and solution. You convert the function space to a pyvista grid with <code>plot.vtk_mesh(V)</code>, attach <code>uh.x.array</code> as point data, and add the grid to a <code>pyvista.Plotter</code>. The last lines decide between a file and a window:</p>
 <pre class="frag"><code class="language-python">if pyvista.OFF_SCREEN:
-    pl.screenshot("../fenicsx_site/img/ch01_solution_warp.png")</code></pre>
+    pl.screenshot(
+        "../fenicsx_site/img/ch01_solution_warp.png"
+    )</code></pre>
 <p>When pyvista has no screen (a server, or the environment variable <code>PYVISTA_OFF_SCREEN=true</code>) it saves a picture; the file name is yours to choose. The <code>else</code> branch calls <code>pl.show()</code> and opens a window. The figure below is such a picture: the solution drawn as a height surface over the rectangle. The values are largest on the right, where \(e^x\) is biggest, and zero along the long sides.</p>
 <figure><img src="img/ch01_solution_warp.png" alt="The P1 solution on the 16 by 8 cell mesh drawn as a surface over the rectangle, rising from small values on the left to a maximum of about 7.4 along the right side, with the triangle edges visible" loading="lazy" width="800" height="600"><figcaption>The computed \(u_h\) for \(N=8\), shown as a height over the rectangle. The top of the colour scale is 7.39, close to \(e^2\approx 7.389\), the exact value of \(u_{\mathrm{ex}}\) at \((2, 0.5)\).</figcaption></figure>
 </section>

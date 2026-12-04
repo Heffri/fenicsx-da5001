@@ -206,7 +206,9 @@ N=64 cells 24576 dofs  49665  L2 8.279e-05 rate 1.36   H1 1.395e-02 rate 0.67</p
 
 <h3>Building the mesh and the exact solution</h3>
 <p>The mesh is a square mesh from which the cells of the missing quadrant are removed. The cells to keep are chosen by their midpoints (<code>mid</code> is an array of shape <code>(cells, 3)</code>). Chapter 5 explains meshes and submeshes in detail. The selection is one line:</p>
-<pre class="frag"><code class="language-python">keep = np.flatnonzero(~((mid[:, 0] > 0) & (mid[:, 1] < 0))).astype(np.int32)</code></pre>
+<pre class="frag"><code class="language-python">keep = np.flatnonzero(
+    ~((mid[:, 0] &gt; 0) &amp; (mid[:, 1] &lt; 0))
+).astype(np.int32)</code></pre>
 <p>For the angle, <code>np.arctan2(y, x)</code> returns values in \((-\pi,\pi]\), but we need \([0,3\pi/2]\), so negative angles get \(2\pi\) added.</p>
 
 <h3>The bug: a missing tolerance in the angle</h3>

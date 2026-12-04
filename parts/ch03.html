@@ -66,8 +66,12 @@
 
 <h3>From marker to dofs, two ways</h3>
 <div class="walk">
-<div class="step"><pre><code class="language-python">facets_left = mesh.locate_entities_boundary(domain, fdim, on_left)</code></pre><div class="why"><strong>Step 1 of the topological route: find facets.</strong> Facets are the entities of dimension <code>fdim = tdim - 1</code> (edges in 2D). A boundary facet qualifies when all its vertices satisfy the marker. The call returns an <code>int32</code> array of facet indices. Before it can work in general, the mesh needs the facet-to-cell relation (next section).</div></div>
-<div class="step"><pre><code class="language-python">dofs_L = fem.locate_dofs_topological(V, fdim, facets_left)</code></pre><div class="why"><strong>Step 2: facets to dofs.</strong> This returns the dofs of <code>V</code> that live on those facets, including dofs at vertices and, for P2, at edge midpoints. It works for every element type and scales well to large meshes. The result is an array of dof numbers, not a list of coordinates.</div></div>
+<div class="step"><pre><code class="language-python">facets_left = mesh.locate_entities_boundary(
+    domain, fdim, on_left
+)</code></pre><div class="why"><strong>Step 1 of the topological route: find facets.</strong> Facets are the entities of dimension <code>fdim = tdim - 1</code> (edges in 2D). A boundary facet qualifies when all its vertices satisfy the marker. The call returns an <code>int32</code> array of facet indices. Before it can work in general, the mesh needs the facet-to-cell relation (next section).</div></div>
+<div class="step"><pre><code class="language-python">dofs_L = fem.locate_dofs_topological(
+    V, fdim, facets_left
+)</code></pre><div class="why"><strong>Step 2: facets to dofs.</strong> This returns the dofs of <code>V</code> that live on those facets, including dofs at vertices and, for P2, at edge midpoints. It works for every element type and scales well to large meshes. The result is an array of dof numbers, not a list of coordinates.</div></div>
 <div class="step"><pre><code class="language-python">dofs_G = fem.locate_dofs_geometrical(V, on_left)</code></pre><div class="why"><strong>Geometrical route.</strong> The marker is applied directly to the coordinates of every dof of the space. It is short, but it finds dofs only, never facets, so it cannot give you a <code>ds</code>. It looks at all dofs, so it is slower on big meshes. It is convenient for a single point such as a corner (section 6).</div></div>
 </div>
 <p>On the 16x16 mesh with P2 both routes give the same set of 33 dofs on the left side:</p>
@@ -76,7 +80,9 @@
 
 <h3>The condition itself: constant or function</h3>
 <div class="walk">
-<div class="step"><pre><code class="language-python">bc_zero = fem.dirichletbc(default_scalar_type(0.0), dofs_L, V)</code></pre><div class="why">A constant value is passed as a scalar of the type dolfinx was built with (<code>default_scalar_type</code>). The three arguments are: the value, the dofs, the function space. The space is needed here because a plain number does not know which space it belongs to.</div></div>
+<div class="step"><pre><code class="language-python">bc_zero = fem.dirichletbc(
+    default_scalar_type(0.0), dofs_L, V
+)</code></pre><div class="why">A constant value is passed as a scalar of the type dolfinx was built with (<code>default_scalar_type</code>). The three arguments are: the value, the dofs, the function space. The space is needed here because a plain number does not know which space it belongs to.</div></div>
 <div class="step"><pre><code class="language-python">data = fem.Function(V)
 data.interpolate(lambda x: x[0] * np.exp(x[1]))
 bc_data = fem.dirichletbc(data, dofs_L)</code></pre><div class="why">If the data varies in space, interpolate it into a <code>Function</code> and pass that. Now the space is <em>not</em> an argument, because the function carries it. Only the values of <code>data</code> at the chosen dofs are used. (Here the data is \(u_{\mathrm{ex}}\), which is zero on the left side, so both conditions agree. The two solutions differ by \(3\cdot10^{-17}\).) For time-dependent data you create <code>bc_data</code> once and call <code>data.interpolate(...)</code> again in every step (<a href="ch06.html">chapter 6</a>).</div></div>
@@ -91,9 +97,13 @@ bc_data = fem.dirichletbc(data, dofs_L)</code></pre><div class="why">If the data
 <div class="walk">
 <div class="step"><pre><code class="language-python">domain.topology.create_connectivity(fdim, tdim)</code></pre><div class="why">The mesh stores only some relations between its entities by default. Here we ask for facet-to-cell. Without it some boundary searches fail with an error (<a href="#err-conn">section 7</a>). Call it once, early.</div></div>
 <div class="step"><pre><code class="language-python">facet_val.append(np.full_like(facets_left, 1))</code></pre><div class="why">For every side you collect its facet array together with an array of the same length filled with the tag number. Doing this in a loop over a dictionary of markers, and printing the length of each facet array, is a good check: each side of a 16x16 mesh has 16 facets, and the run prints <code>tag 1: 16 facets</code> up to tag 4.</div></div>
-<div class="step"><pre><code class="language-python">idx_all = np.concatenate([facets_left, facets_left]).astype(np.int32)</code></pre><div class="why">The arrays of all sides are joined into one array. The type must be <code>int32</code>. (The demonstration joins the same array twice only to show the call. In your own code you join the facets of the four different sides, and the tag values in the same order.)</div></div>
+<div class="step"><pre><code class="language-python">idx_all = np.concatenate(
+    [facets_left, facets_left]
+).astype(np.int32)</code></pre><div class="why">The arrays of all sides are joined into one array. The type must be <code>int32</code>. (The demonstration joins the same array twice only to show the call. In your own code you join the facets of the four different sides, and the tag values in the same order.)</div></div>
 <div class="step"><pre><code class="language-python">order = np.argsort(facet_idx)
-ft = mesh.meshtags(domain, fdim, facet_idx[order], facet_val[order])</code></pre><div class="why"><code>argsort</code> returns the permutation that sorts the indices. We apply it to the indices <em>and</em> to the values so they stay paired. <code>meshtags</code> documents that it wants sorted indices. A corner point belongs to two sides, but an edge belongs to exactly one, so no facet is tagged twice.</div></div>
+ft = mesh.meshtags(
+    domain, fdim, facet_idx[order], facet_val[order]
+)</code></pre><div class="why"><code>argsort</code> returns the permutation that sorts the indices. We apply it to the indices <em>and</em> to the values so they stay paired. <code>meshtags</code> documents that it wants sorted indices. A corner point belongs to two sides, but an edge belongs to exactly one, so no facet is tagged twice.</div></div>
 <div class="step"><pre><code class="language-python">ds = ufl.Measure("ds", domain=domain, subdomain_data=ft)</code></pre><div class="why">A boundary measure that knows the tags. <code>ds(2)</code> integrates over the facets tagged 2. <code>ds</code> without a number integrates over <em>all</em> exterior facets, tagged or not. We name it <code>ds</code> so that every <code>ds</code> in your forms is the tagged one. <code>ft.find(1)</code> returns the facets with tag 1, so the same tags can also serve a Dirichlet condition.</div></div>
 </div>
 <p>A useful check: the integral of the constant 1 over each tagged side is the side length. For this mesh the run prints <code>1.0</code> for <code>ds(1)</code> to <code>ds(4)</code>, and <code>4.0</code> for the whole boundary.</p>
@@ -114,8 +124,12 @@ g_n = ufl.dot(ufl.grad(u_ex), n)</code></pre><div class="why"><code>FacetNormal<
 <div class="walk">
 <div class="step"><pre><code class="language-python">a = (ufl.inner(ufl.grad(u), ufl.grad(v)) * ufl.dx
      + u * v * ds(2))</code></pre><div class="why">The volume term is the usual stiffness term. The extra term on tag 2 belongs to the Robin side and is explained in section 5.</div></div>
-<div class="step"><pre><code class="language-python">L = (f * v * ufl.dx + g_bot * v * ds(3) + g_top * v * ds(4)
-     + r_right * v * ds(2))</code></pre><div class="why">Each Neumann side contributes \(\int g\,v\,ds\) over its own tag. The left side has no term, because \(v=0\) there. Note the sign built into <code>g_bot</code>: it is \(\partial u/\partial n\) with the outward normal, so \(-x\) and not \(+x\).</div></div>
+<div class="step"><pre><code class="language-python">L = (
+    f * v * ufl.dx
+    + g_bot * v * ds(3)
+    + g_top * v * ds(4)
+    + r_right * v * ds(2)
+)</code></pre><div class="why">Each Neumann side contributes \(\int g\,v\,ds\) over its own tag. The left side has no term, because \(v=0\) there. Note the sign built into <code>g_bot</code>: it is \(\partial u/\partial n\) with the outward normal, so \(-x\) and not \(+x\).</div></div>
 </div>
 <p>What remains for you: define <code>f</code>, <code>g_bot</code>, <code>g_top</code>, <code>r_right</code>; pass <code>a</code>, <code>L</code> and a list <code>bcs</code> holding only the left-side condition to <code>LinearProblem</code>; solve. The solver setup is the same as in <a href="ch01.html">chapter 1</a>. With a direct solver the run reproduces the exact solution closely:</p>
 <pre class="out">L2 error 5.45e-06  max nodal 2.09e-05</pre>
@@ -154,10 +168,17 @@ If this fails, no solution exists, in the continuous problem and for the linear 
 
 <h3>Check, then fix</h3>
 <div class="walk">
-<div class="step"><pre><code class="language-python">compat = fem.assemble_scalar(fem.form(f * ufl.dx + g * ufl.ds))</code></pre><div class="why">Check compatibility first. Here <code>ufl.ds</code> has no tag and so means the whole boundary. The run prints <code>9.3e-14</code>, which is zero up to rounding. In a parallel run you would also sum over processes with <code>allreduce</code>.</div></div>
+<div class="step"><pre><code class="language-python">compat = fem.assemble_scalar(
+    fem.form(f * ufl.dx + g * ufl.ds)
+)</code></pre><div class="why">Check compatibility first. Here <code>ufl.ds</code> has no tag and so means the whole boundary. The run prints <code>9.3e-14</code>, which is zero up to rounding. In a parallel run you would also sum over processes with <code>allreduce</code>.</div></div>
 <div class="step"><pre><code class="language-python">corner = fem.locate_dofs_geometrical(
-    V, lambda x: np.isclose(x[0], 0.0) &amp; np.isclose(x[1], 0.0))</code></pre><div class="why"><strong>Fix 1: pin one dof.</strong> Choose one point, here the corner \((0,0)\), a case where the geometrical search is convenient. Note <code>&amp;</code>, not <code>and</code>, to combine boolean arrays. Then a <code>dirichletbc</code> with a value on that single dof selects one member of the family \(u+c\). The solution then equals \(u_{\mathrm{ex}}\) up to the constant that you chose.</div></div>
-<div class="step"><pre><code class="language-python">nullspace = PETSc.NullSpace().create(constant=True, comm=domain.comm)
+    V,
+    lambda x: np.isclose(x[0], 0.0)
+    &amp; np.isclose(x[1], 0.0),
+)</code></pre><div class="why"><strong>Fix 1: pin one dof.</strong> Choose one point, here the corner \((0,0)\), a case where the geometrical search is convenient. Note <code>&amp;</code>, not <code>and</code>, to combine boolean arrays. Then a <code>dirichletbc</code> with a value on that single dof selects one member of the family \(u+c\). The solution then equals \(u_{\mathrm{ex}}\) up to the constant that you chose.</div></div>
+<div class="step"><pre><code class="language-python">nullspace = PETSc.NullSpace().create(
+    constant=True, comm=domain.comm
+)
 problem.A.setNullSpace(nullspace)</code></pre><div class="why"><strong>Fix 2: tell PETSc about the null space.</strong> <code>problem.A</code> is the assembled matrix inside the <code>LinearProblem</code>. The solver now knows that constants are in its null space and removes that component during the iteration. This is meant for an iterative solver, here conjugate gradients with a hypre preconditioner, which needs no factorisation. No <code>dirichletbc</code> is used.</div></div>
 <div class="step"><pre><code class="language-python">uh3.x.array[:] = uh1.x.array - mean</code></pre><div class="why"><strong>Fix 3: zero mean.</strong> Solve by any method, then subtract \(\frac1{|\Omega|}\int u_h\,dx\). Compare to the exact solution after subtracting its mean in the same way. You compute the mean with an <code>assemble_scalar</code> of \(u_h\,dx\), divided by the area.</div></div>
 </div>
