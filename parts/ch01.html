@@ -1,0 +1,303 @@
+<h1>Your first FEniCSx program: from strong form to weak form to code</h1>
+<p class="lead">By the end of this chapter you can explain what a FEniCSx Poisson program does line by line, run such a program, read its printed output, and judge whether the result is believable. You will know which call stands for which symbol of the weak form, and why each call is needed. This page teaches the ideas and the meaning of every call. You put the program together yourself.</p>
+
+<section id="plan">
+<h2>1. The plan: strong form, weak form, linear system</h2>
+<p>In the 1D Poisson exercise you wrote the weak form on paper, chose hat functions, and built the matrix element by element in your own NumPy code. FEniCSx does the same steps, now done by the library, and in 2D. Your job is to <em>describe</em> the problem in the library's language. So we first redo the maths in the notation of the course, then translate it symbol by symbol.</p>
+
+<h3>The running problem</h3>
+<p>Let \(\Omega=(0,2)\times(0,1)\) be a rectangle with boundary \(\partial\Omega\). Find \(u\) such that</p>
+\[
+-\Delta u = f \ \text{ in } \Omega, \qquad u = g \ \text{ on } \partial\Omega .
+\]
+<p>We choose the data so that the answer is known: \(u_{\mathrm{ex}}(x,y)=e^{x}\sin(\pi y)\). Then \(\Delta u_{\mathrm{ex}} = (1-\pi^2)\,e^x\sin(\pi y)\), so</p>
+\[
+f(x,y) = (\pi^2-1)\,e^{x}\sin(\pi y), \qquad g = u_{\mathrm{ex}}\big|_{\partial\Omega}.
+\]
+<p>The boundary data \(g\) is <em>not</em> zero. It is \(0\) on the long sides \(y=0\) and \(y=1\), and \(e^x\sin(\pi y)\) on the short sides \(x=0\) and \(x=2\). Knowing the exact solution lets us check the program.</p>
+
+<h3>Step 1: multiply by a test function and integrate</h3>
+<p>Take a function \(v\) (the <span class="term">test function</span>), multiply the equation by it, and integrate over \(\Omega\):</p>
+\[
+-\int_\Omega \Delta u \, v \, dx = \int_\Omega f v \, dx .
+\]
+<p>Green's formula (integration by parts in several variables), with the outward unit normal \(n\), gives</p>
+\[
+-\int_\Omega \Delta u \, v \, dx = \int_\Omega \nabla u\cdot\nabla v \, dx - \int_{\partial\Omega} (n\cdot\nabla u)\, v \, ds .
+\]
+<p>So for every admissible \(v\)</p>
+\[
+\int_\Omega \nabla u\cdot\nabla v \, dx - \int_{\partial\Omega} (n\cdot\nabla u)\, v \, ds = \int_\Omega f v\, dx .
+\]
+
+<h3>Step 2: why the boundary term disappears</h3>
+<p>The boundary term contains \(n\cdot\nabla u\), which we do not know. We remove it by using only test functions that vanish where \(u\) is prescribed. Let</p>
+\[
+V=\{v : \|v\|_{L^2}+\|\nabla v\|_{L^2}<\infty\}, \qquad V_0=\{v\in V : v=0 \text{ on } \partial\Omega\}.
+\]
+<p>For \(v\in V_0\) the boundary integral is zero because \(v=0\) on all of \(\partial\Omega\). No information is lost: the Dirichlet condition already fixes \(u\) on the boundary, so no equation is needed there.</p>
+
+<h3>Step 3: what changes when \(g\neq 0\)</h3>
+<p>If \(g=0\), the solution lies in \(V_0\) and the weak form is: find \(u\in V_0\) with \(a(u,v)=l(v)\) for all \(v\in V_0\), where</p>
+\[
+a(u,v)=\int_\Omega \nabla u\cdot\nabla v\,dx, \qquad l(v)=\int_\Omega f v\,dx .
+\]
+<p>If \(g\neq0\), the solution is not in \(V_0\). Pick any \(u_g\in V\) with \(u_g=g\) on \(\partial\Omega\) (a <span class="term">lifting</span> of the boundary data) and write</p>
+\[
+u = u_g + u_0, \qquad u_0\in V_0 .
+\]
+<p>Insert this into the weak form. Since \(a\) is linear in its first argument,</p>
+\[
+\text{find } u_0\in V_0:\qquad a(u_0,v)=l(v)-a(u_g,v)\quad \text{for all } v\in V_0 .
+\]
+<p>The test functions are still in \(V_0\), so the boundary term is still gone. The only change is the extra term \(-a(u_g,v)\) on the right.</p>
+
+<h3>Step 4: the finite-dimensional space and the linear system</h3>
+<p>Let \(V_h\) be the continuous piecewise linear functions on a triangulation of \(\Omega\), with hat functions \(\varphi_1,\dots,\varphi_n\), and \(V_{h,0}\subset V_h\) those that vanish on the boundary. Write \(u_h=\sum_j \xi_j\varphi_j\) and test with \(v=\varphi_i\). Nodes split into interior and boundary nodes. At a boundary node \(x_j\) the coefficient is known: \(\xi_j=g(x_j)\). Each interior node gives one equation,</p>
+\[
+\sum_{j} a(\varphi_j,\varphi_i)\,\xi_j = l(\varphi_i), \qquad i \text{ interior},
+\]
+<p>where the known boundary coefficients are moved to the right side. This is the same as \(a(u_0,v)=l(v)-a(u_g,v)\) with the nodal interpolant of \(g\) as lifting \(u_g\). In matrix form we get the system \(A\xi=b\) with \(A_{ij}=(\nabla\varphi_j,\nabla\varphi_i)\) and \(b_i=(f,\varphi_i)\), modified for the boundary nodes.</p>
+<aside class="note"><p><strong>Key point for the code.</strong> The program does not choose special test functions to kill the boundary term. It builds the forms with the full test function space, and the Dirichlet condition is applied afterwards to the <em>degrees of freedom</em> (the nodal values \(\xi_j\)) on the boundary. The library replaces the boundary equations by \(\xi_j=g(x_j)\) and moves the known terms to the right-hand side. That is the algebraic version of the \(u=u_g+u_0\) split above.</p></aside>
+
+<h3>Symbols and code names</h3>
+<table>
+<thead><tr><th>Maths</th><th>Meaning</th><th>In the code</th></tr></thead>
+<tbody>
+<tr><td>\(\Omega\)</td><td>the domain, triangulated</td><td><code>domain</code>, made by <code>mesh.create_rectangle</code></td></tr>
+<tr><td>\(V_h\)</td><td>continuous piecewise polynomials</td><td><code>V = fem.functionspace(domain, ("Lagrange", k))</code></td></tr>
+<tr><td>\(u\), \(v\) (trial, test)</td><td>symbols in the forms</td><td><code>ufl.TrialFunction(V)</code>, <code>ufl.TestFunction(V)</code></td></tr>
+<tr><td>\(x,y\) inside formulas</td><td>coordinates</td><td><code>ufl.SpatialCoordinate(domain)</code>, then <code>x[0]</code>, <code>x[1]</code></td></tr>
+<tr><td>\(a(u,v)=\int\nabla u\cdot\nabla v\,dx\)</td><td>bilinear form</td><td><code>a = ufl.inner(ufl.grad(u), ufl.grad(v)) * ufl.dx</code></td></tr>
+<tr><td>\(l(v)=\int f v\,dx\)</td><td>linear form</td><td><code>L = f * v * ufl.dx</code></td></tr>
+<tr><td>\(f\)</td><td>source term</td><td>a UFL expression built from <code>x</code></td></tr>
+<tr><td>\(g\) on \(\partial\Omega\)</td><td>Dirichlet data</td><td>a <code>Function</code> <code>uD</code>, plus <code>fem.dirichletbc</code></td></tr>
+<tr><td>\(u_h=\sum_j\xi_j\varphi_j\)</td><td>discrete solution</td><td><code>uh</code>; the vector \(\xi\) is <code>uh.x.array</code></td></tr>
+<tr><td>\(A\xi=b\)</td><td>linear system</td><td>built and solved inside <code>LinearProblem</code></td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="libraries-python">
+<h2>2. The libraries and the Python you need</h2>
+
+<h3>The libraries, one paragraph each</h3>
+<p><strong>mpi4py</strong> gives Python access to MPI, the system that lets several copies of a program run side by side and share the work. You will use it as <code>MPI.COMM_WORLD</code>, the <span class="term">communicator</span> that contains all running copies. Run normally, there is one copy, so <code>comm.size</code> is 1 and <code>comm.rank</code> is 0.</p>
+<p><strong>dolfinx</strong> is FEniCSx itself. It holds meshes (<code>dolfinx.mesh</code>), function spaces and functions (<code>dolfinx.fem</code>), assembly of matrices and vectors, and input and output. Most of what you write calls into this package.</p>
+<p><strong>ufl</strong> (Unified Form Language) is a small language for writing weak forms in nearly the same shape as on paper. It is symbolic. A line for \(a(u,v)\) computes nothing. It builds a description of an integral that dolfinx later turns into numbers.</p>
+<p><strong>basix</strong> defines the finite elements: the polynomials on the reference cell and where the degrees of freedom sit. dolfinx uses it behind the scenes. In this chapter you will not import it.</p>
+<p><strong>PETSc / petsc4py</strong> is the linear algebra library. It stores the matrix and vectors and runs the solvers. <code>LinearProblem</code> calls it for you, and its option dictionary uses PETSc's option names.</p>
+<p><strong>numpy</strong> holds the arrays. The vector of nodal values of a solution is a NumPy array, and the functions you hand to dolfinx for boundary data are NumPy functions. <strong>pyvista</strong> draws meshes and solutions; it is the plotting tool you will see used for FEniCSx output.</p>
+
+<h3>The Python minimum</h3>
+<p>Three ideas cause most first-day trouble.</p>
+<p><strong>1. Anonymous functions.</strong> <code>lambda x: expression</code> makes a small function without a name. dolfinx asks for a function of the point coordinates when you want to fill a <code>Function</code> from a formula.</p>
+<p><strong>2. The array <code>x</code> has shape (3, N).</strong> dolfinx does not call your function once per point. It calls it once with all N points at once, as an array with three rows (x, y and z coordinates, even in 2D) and N columns. So <code>x[0]</code> is the array of all x-coordinates and <code>x[1]</code> all y-coordinates. Your formula must work on whole arrays. That is called <span class="term">vectorised</span> code, and it is why you write <code>np.sin(...)</code> and not <code>math.sin(...)</code>. (In our test run on a mesh of 256 triangles, dolfinx handed such a function an array of shape (3, 768): three points per triangle.)</p>
+<p><strong>3. Two families of functions.</strong> <code>np.exp</code> and <code>np.sin</code> work on numbers and arrays. <code>ufl.exp</code> and <code>ufl.sin</code> work on UFL symbols. Never mix them. Use NumPy in the lambda that fills a <code>Function</code> and UFL inside a form.</p>
+<p>Here is a tiny experiment to run in a separate file. It builds an array with three points in the layout dolfinx uses, and defines the function \(e^{x}\sin(\pi y)\):</p>
+<pre class="frag"><code class="language-python">pts = np.array([[0.0, 0.5, 2.0],
+                [0.0, 1.0, 0.25],
+                [0.0, 0.0, 0.0]])</code></pre>
+<pre class="frag"><code class="language-python">g = lambda x: np.exp(x[0]) * np.sin(np.pi * x[1])</code></pre>
+<p>Row 0 holds the x-coordinates \(0, 0.5, 2\). Row 1 holds the y-coordinates. The three points are the columns. A small function that prints the type and shape of what it receives, the first row, and then the values of <code>g(pts)</code>, gives</p>
+<pre class="out">type: ndarray  shape: (3, 3)
+x[0] (all x-coordinates): [0.  0.5 2. ]
+[0.00000000e+00 2.01910123e-16 5.22485167e+00]</pre>
+<p>Check the middle value: the second point is \((0.5, 1)\), and \(e^{0.5}\sin(\pi)=0\) up to rounding, and \(\sin(\pi)\) is not exactly zero in floating point, hence \(2\cdot10^{-16}\). Two slicing facts you will need:</p>
+<pre class="frag"><code class="language-python">print(pts[:, 1])</code></pre>
+<pre class="frag"><code class="language-python">print(pts[0, :2])</code></pre>
+<p>These print <code>[0.5 1.  0. ]</code> (column 1, all rows: the second point) and <code>[0.  0.5]</code> (row 0, first two entries). In <code>a[row, col]</code> a colon means "all".</p>
+<p>Two more everyday tools. An <span class="term">f-string</span> such as <code>f"dofs: {ndofs}"</code> inserts the value of a variable, and <code>{err:.3e}</code> prints a number in scientific notation with three decimals. And printing is guarded so that only one process speaks:</p>
+<pre class="frag"><code class="language-python">if comm.rank == 0:
+    print(f"cells: {domain.topology.index_map(tdim).size_global}")</code></pre>
+<p>Without the guard, a run with several MPI processes prints every line once per process (section 5).</p>
+</section>
+
+<section id="program">
+<h2>3. The program, step by step</h2>
+<p>A complete Poisson program for our problem is about sixty lines. Below, each step is one short piece with the reason it exists, in the order the program uses them. The glue between the pieces is left for you to write: the import block, choosing the mesh size <code>N</code> and the degree, building the solver object from its parts, the printing, and the error measurement. <em>Writing it yourself is the point of the exercise.</em> The imports you need follow from section 2: <code>MPI</code> from <code>mpi4py</code>, <code>numpy</code>, <code>ufl</code>, <code>pyvista</code>, from <code>dolfinx</code> the modules <code>mesh</code>, <code>fem</code> and <code>plot</code>, and the class <code>LinearProblem</code> from <code>dolfinx.fem.petsc</code>.</p>
+
+<div class="walk">
+<div class="step"><pre><code class="language-python">domain = mesh.create_rectangle(comm, [np.array([0.0, 0.0]), np.array([2.0, 1.0])], [2 * N, N], mesh.CellType.triangle)</code></pre>
+<div class="why"><p>Builds the triangulation. The first argument is the communicator. Then come the two opposite corners of the rectangle, then the number of cells in each direction (here \(2N\) by \(N\), so the small rectangles are about square), then the cell type. Each small rectangle is split into two triangles, so \(N=8\) gives \(16\cdot 8\cdot 2=256\) cells. The result, a <code>Mesh</code>, is the discrete \(\Omega\).</p></div></div>
+
+<div class="step"><pre><code class="language-python">V = fem.functionspace(domain, ("Lagrange", 1))</code></pre>
+<div class="why"><p>Defines \(V_h\). <code>"Lagrange"</code> is the family of continuous piecewise polynomials, and <code>1</code> is the polynomial degree. Degree 1 means hat functions, one degree of freedom per mesh vertex. The result <code>V</code> knows the mesh, the element, and the numbering of the unknowns. Change the 1 to change the method.</p></div></div>
+
+<div class="step"><pre><code class="language-python">u_exact = lambda x: np.exp(x[0]) * np.sin(np.pi * x[1])</code></pre>
+<div class="why"><p>The boundary data \(g\) as a NumPy function, of the type described in section 2. It receives the (3, N) array and returns N values. We name it <code>u_exact</code> because \(g\) is the restriction of the exact solution to the boundary, and we reuse it for the error check.</p></div></div>
+
+<div class="step"><pre><code class="language-python">uD = fem.Function(V)
+uD.interpolate(u_exact)</code></pre>
+<div class="why"><p>A <code>Function</code> is a member of \(V_h\): internally a vector with one number per degree of freedom. A new one is all zeros. <code>interpolate</code> evaluates the formula at every degree-of-freedom location and stores the values, so <code>uD</code> becomes the nodal interpolant of the formula. This is the lifting \(u_g\) of section 1, defined on the <em>whole</em> mesh. Only its boundary values will be used.</p></div></div>
+
+<div class="step"><pre><code class="language-python">tdim = domain.topology.dim
+fdim = tdim - 1</code></pre>
+<div class="why"><p>Mesh entities are classified by dimension. In 2D, cells have dimension <code>tdim</code> = 2 and the <span class="term">facets</span> (the faces that separate cells; edges in 2D) have dimension <code>fdim</code> = 1. In 3D a facet is a triangle or quadrilateral. Writing <code>fdim = tdim - 1</code> keeps the code correct in any dimension.</p></div></div>
+
+<div class="step"><pre><code class="language-python">domain.topology.create_connectivity(fdim, tdim)</code></pre>
+<div class="why"><p>The mesh stores which vertices form each cell. "Which cells touch this facet?" is extra information, called connectivity, that is not computed until requested, to save memory and time. A boundary facet is exactly a facet that belongs to <em>one</em> cell, so this table is needed before the boundary can be found. Forget it and you get the error in section 5.</p></div></div>
+
+<div class="step"><pre><code class="language-python">facets = mesh.exterior_facet_indices(domain.topology)</code></pre>
+<div class="why"><p>Returns an integer array with the indices of the boundary facets. On the 16 by 8 rectangle there are \(2\cdot 16+2\cdot 8=48\) of them, and our test program printed 48. These are facet numbers, not coordinates and not degrees of freedom.</p></div></div>
+
+<div class="step"><pre><code class="language-python">dofs = fem.locate_dofs_topological(V, fdim, facets)</code></pre>
+<div class="why"><p>Translates "these facets" into "these unknowns". The boundary condition acts on degrees of freedom, because the unknowns of the linear system are dofs. The call returns the numbers of all dofs that sit on the given facets. For degree 1 on this mesh it returned 48 dofs for 48 facets (a closed boundary curve has as many vertices as edges). For higher degree there are more dofs than facets. The order is therefore: first find the facets (geometry of the mesh), then the dofs (numbering of the space).</p></div></div>
+
+<div class="step"><pre><code class="language-python">bc = fem.dirichletbc(uD, dofs)</code></pre>
+<div class="why"><p>Packages the statement "at these dofs, the unknown equals the value stored in <code>uD</code>". The object does nothing yet. It is handed to the solver, which applies it to the matrix and right-hand side as described in the key point of section 1.</p></div></div>
+
+<div class="step"><pre><code class="language-python">u = ufl.TrialFunction(V)
+v = ufl.TestFunction(V)
+x = ufl.SpatialCoordinate(domain)</code></pre>
+<div class="why"><p><code>u</code> and <code>v</code> are symbols, not numbers: the unknown and the test function. <code>x</code> is a symbolic vector of coordinates. Inside forms use <code>x[0]</code> and <code>x[1]</code>, never the <code>x</code> of a NumPy lambda.</p></div></div>
+
+<div class="step"><pre><code class="language-python">f = (ufl.pi**2 - 1) * ufl.exp(x[0]) * ufl.sin(ufl.pi * x[1])</code></pre>
+<div class="why"><p>The source term \(f\) written with <code>ufl.exp</code> and <code>ufl.sin</code>. It is a symbolic expression, evaluated inside the integral when the form is assembled. This is where a sign mistake does the most damage (section 4).</p></div></div>
+
+<div class="step"><pre><code class="language-python">a = ufl.inner(ufl.grad(u), ufl.grad(v)) * ufl.dx
+L = f * v * ufl.dx</code></pre>
+<div class="why"><p>These are \(a(u,v)\) and \(l(v)\). Multiplying by <code>ufl.dx</code> means "integrate over the cells". The result has type <code>Form</code> (our test program printed <code>Form</code> for both), and it is only a <em>description</em>. No integral has been computed and no matrix exists. Assembly (looping over cells, evaluating integrals by quadrature, filling a matrix) happens later, inside the solver. Separating description from computation lets the same form text work in serial or parallel, with any element.</p></div></div>
+
+<div class="step"><pre><code class="language-python">petsc_options={"ksp_type": "preonly", "pc_type": "lu"},
+petsc_options_prefix="rect_")</code></pre>
+<div class="why"><p>These are the two keyword arguments you give to <code>LinearProblem</code>, besides <code>a</code>, <code>L</code> and the list of boundary conditions <code>bcs</code>. You write that call yourself. <code>"ksp_type": "preonly"</code> means "do no iterations". <code>"pc_type": "lu"</code> means "use an LU factorisation as the preconditioner". Together: factorise the matrix once and solve directly, as a dense <code>numpy.linalg.solve</code> would, only in sparse form. The answer is exact up to rounding, which is what you want for small problems. <code>petsc_options_prefix</code> is a required keyword: any text ending in an underscore, used to name this solver's options inside PETSc. Leaving it out is an error (section 5).</p></div></div>
+
+<div class="step"><pre><code class="language-python">uh = problem.solve()</code></pre>
+<div class="why"><p>Here <code>problem</code> is the <code>LinearProblem</code> object. <code>solve()</code> assembles the matrix and vector, applies the Dirichlet condition, solves, and returns the discrete solution \(u_h\) as a <code>Function</code> on <code>V</code>.</p></div></div>
+
+<div class="step"><pre><code class="language-python">print("shape of uh.x.array:", uh.x.array.shape, type(uh.x.array).__name__)</code></pre>
+<div class="why"><p>Shows what a solution is: <code>uh.x.array</code> is an ordinary NumPy array with one entry per dof. For our run it printed <code>(153,)</code> and <code>ndarray</code>. These are the \(\xi_j\) of section 1, so everything NumPy can do (maximum, differences, slicing) works on a solution. Dof order is <em>not</em> vertex order, so entry number \(j\) is not "vertex number \(j\)".</p></div></div>
+
+<div class="step"><pre><code class="language-python">ndofs = V.dofmap.index_map.size_global</code></pre>
+<div class="why"><p>The total number of unknowns, summed over all MPI processes.</p></div></div>
+</div>
+
+<h3>Measuring the error</h3>
+<p>Because we know \(u_{\mathrm{ex}}\), we can measure how good \(u_h\) is. The simplest check uses the nodal values. Make a second <code>Function</code> on <code>V</code> and fill it by interpolating the exact formula, as you did for <code>uD</code>. Both arrays then hold values at the same nodes in the same order, and the largest absolute difference of the two arrays, \(\max_j |u_h(x_j)-u_{\mathrm{ex}}(x_j)|\), is the <span class="term">max nodal error</span>. Write that line yourself, with NumPy on the two <code>.x.array</code> attributes. Under MPI each process only sees its own part of the arrays, so a parallel program must combine the local values across processes. That is not needed in a serial run. The nodal error measures only values at nodes. The error between nodes, the \(L^2\) error, is treated in <a href="ch04.html">chapter 4</a>.</p>
+
+<h3>Plotting</h3>
+<p>pyvista draws the mesh and solution. You convert the function space to a pyvista grid with <code>plot.vtk_mesh(V)</code>, attach <code>uh.x.array</code> as point data, and add the grid to a <code>pyvista.Plotter</code>. The last lines decide between a file and a window:</p>
+<pre class="frag"><code class="language-python">if pyvista.OFF_SCREEN:
+    pl.screenshot("../fenicsx_site/img/ch01_solution_warp.png")</code></pre>
+<p>When pyvista has no screen (a server, or the environment variable <code>PYVISTA_OFF_SCREEN=true</code>) it saves a picture; the file name is yours to choose. The <code>else</code> branch calls <code>pl.show()</code> and opens a window. The figure below is such a picture: the solution drawn as a height surface over the rectangle. The values are largest on the right, where \(e^x\) is biggest, and zero along the long sides.</p>
+<figure><img src="img/ch01_solution_warp.png" alt="The P1 solution on the 16 by 8 cell mesh drawn as a surface over the rectangle, rising from small values on the left to a maximum of about 7.4 along the right side, with the triangle edges visible" loading="lazy" width="800" height="600"><figcaption>The computed \(u_h\) for \(N=8\), shown as a height over the rectangle. The top of the colour scale is 7.39, close to \(e^2\approx 7.389\), the exact value of \(u_{\mathrm{ex}}\) at \((2, 0.5)\).</figcaption></figure>
+</section>
+
+<section id="run-output">
+<h2>4. Running it and reading the output</h2>
+<p>Three ways to run a script <code>my_poisson.py</code>, all in the <code>fenicsx-env</code> environment (see the <a href="setup/">setup guide</a>). In VS Code, select the interpreter from <code>fenicsx-env</code> and press the Run button. From a terminal in the file's folder:</p>
+<pre class="cmd"><code>python my_poisson.py</code></pre>
+<p>To use two MPI processes, each with part of the mesh:</p>
+<pre class="cmd"><code>mpirun -n 2 python my_poisson.py</code></pre>
+<p>The result must be the same as serially. Plots opened in a window are normally done in a serial run, so skip your plotting code when <code>comm.size</code> is not 1.</p>
+
+<h3>What the printed numbers mean</h3>
+<p>Our own test program used \(N=8\), meaning \(16\times 8\) cells, degree 1, and printed</p>
+<pre class="out">cells: 256
+dofs: 153
+max nodal error: 9.872e-03</pre>
+<p>Check the counts by hand. A \(16\times8\) rectangle has \((16+1)(8+1)=153\) vertices, and degree 1 has one dof per vertex, so 153 dofs. Each of the \(16\cdot8=128\) small rectangles gives two triangles, so 256 cells. If your counts differ, your mesh is not the one you think.</p>
+
+<h3>Is the error good?</h3>
+<p>A good error shrinks in a predictable way when you refine. We ran the same problem for three mesh sizes with degree 1:</p>
+<table>
+<thead><tr><th>\(N\)</th><th>cells</th><th>dofs</th><th>max nodal error</th></tr></thead>
+<tbody>
+<tr><td>4</td><td>64</td><td>45</td><td>3.618e-02</td></tr>
+<tr><td>8</td><td>256</td><td>153</td><td>9.872e-03</td></tr>
+<tr><td>16</td><td>1024</td><td>561</td><td>2.479e-03</td></tr>
+</tbody>
+</table>
+<p>Each doubling of \(N\) divides the error by about 4, as expected from a method with error proportional to \(h^2\). The size \(10^{-2}\) at \(N=8\) is reasonable because the solution reaches values up to about 7. If instead the error is of order 1, something is wrong in the problem description, not in the solver. We changed one thing in our test program: the sign of \(f\). With \(-f\) in place of \(f\), the \(N=8\) run gave</p>
+<pre class="out">wrong sign P1 N=8: dofs=153 cells=256 err=5.820e+00</pre>
+<p>The solver solved a different, perfectly valid problem, and the number says so. Typical causes of a large error: a sign or factor in \(f\) (check \(-\Delta u_{\mathrm{ex}}=f\) by hand), boundary data that do not match \(f\), or comparing arrays that live in different spaces. If the error is moderate, around \(10^{-1}\), the mesh may simply be too coarse for what you ask. Refine it and see whether the error falls.</p>
+<p>It is also a good habit to print the dof count. When you change the mesh size or degree, that count must change in the way you expect.</p>
+
+<h3>Warnings you may see</h3>
+<p>Scripts may print warnings, for example about MPI, a missing display, or deprecated names. A warning does not stop the program. Read it, and if the dof count and error look right, you can usually ignore it. An <em>error</em> (a traceback ending in a line such as <code>TypeError: ...</code>) does stop the program. Read the last line first.</p>
+
+<h3>The same program on two processes</h3>
+<p>With <code>mpirun -n 2</code> the mesh is split into two parts. Each process owns some dofs and does its share of the work. We ran a small script that prints from every process and got</p>
+<pre class="out">rank 0 of 2: local dofs 74, global dofs 153, error 9.872e-03
+rank 1 of 2: local dofs 79, global dofs 153, error 9.872e-03
+rank 0 only: global dofs 153 error 9.872e-03</pre>
+<p>The local dof counts, 74 and 79, add up to the 153 global ones, and the error agrees with the serial run. The last line was printed under a rank guard, so it appears once. Without <code>if comm.rank == 0</code>, a line appears once per process.</p>
+</section>
+
+<section id="syntax-errors">
+<h2>5. Old syntax and common errors</h2>
+<h3>Old FEniCS versus FEniCSx</h3>
+<p>Many web pages and answers describe the older FEniCS (the <code>dolfin</code> package, "legacy FEniCS"). Its code does not run in FEniCSx. The left column is what you will meet online, not what to write.</p>
+<table>
+<thead><tr><th>Old FEniCS (Stack Overflow)</th><th>FEniCSx 0.11</th></tr></thead>
+<tbody>
+<tr><td><code>from fenics import *</code> (everything in one namespace)</td><td>explicit imports: <code>from dolfinx import mesh, fem</code>, <code>import ufl</code></td></tr>
+<tr><td><code>UnitSquareMesh(8, 8)</code></td><td><code>mesh.create_unit_square(comm, 8, 8)</code>; the communicator comes first</td></tr>
+<tr><td><code>FunctionSpace(mesh, "P", 1)</code></td><td><code>fem.functionspace(domain, ("Lagrange", 1))</code> (lower-case f)</td></tr>
+<tr><td><code>DirichletBC(V, g, boundary_function)</code> with a function that tests <code>on_boundary</code></td><td>find facets, then <code>fem.locate_dofs_topological</code>, then <code>fem.dirichletbc</code></td></tr>
+<tr><td><code>Expression("exp(x[0])*sin(pi*x[1])", degree=2)</code> (a string)</td><td>a NumPy lambda to interpolate, or UFL with <code>SpatialCoordinate</code> inside forms</td></tr>
+<tr><td><code>solve(a == L, u, bc)</code></td><td><code>LinearProblem(...)</code> then <code>.solve()</code>; <code>petsc_options_prefix</code> is required</td></tr>
+<tr><td><code>plot(u)</code></td><td>pyvista: convert with <code>plot.vtk_mesh</code>, draw with a <code>Plotter</code></td></tr>
+<tr><td><code>project(...)</code>, <code>errornorm(...)</code></td><td>no one-call replacement; you assemble the integral yourself, see <a href="ch04.html">chapter 4</a></td></tr>
+</tbody>
+</table>
+<aside class="legacy"><p><strong>Old FEniCS syntax you will find online:</strong> <code>from fenics import *</code> followed by <code>mesh = UnitSquareMesh(8, 8)</code> and <code>solve(a == L, u, bc)</code>. In FEniCSx each of these is replaced by explicit calls as in the table. If a tutorial starts with <code>from fenics import *</code> or <code>from dolfin import *</code>, it is for the old library.</p></aside>
+
+<h3 id="common-errors">Common errors, with the real messages</h3>
+<p>We reproduced each of these in a test script.</p>
+
+<aside class="warn" id="err-prefix"><p><strong>Common error:</strong> forgetting the prefix. Building a <code>LinearProblem</code> without <code>petsc_options_prefix</code> stops with</p>
+<pre class="out">TypeError: LinearProblem.__init__() missing 1 required keyword-only argument: 'petsc_options_prefix'</pre>
+<p><strong>Cause:</strong> the keyword is required in dolfinx 0.11, and older examples do not have it. <strong>Fix:</strong> add <code>petsc_options_prefix="some_name_"</code> to the call, any string ending in an underscore. Python may also print a second message, "Exception ignored in ... LinearProblem.__del__ ... no attribute '_solver'". That is a side effect of the first error. Fix the first one.</p></aside>
+
+<aside class="warn" id="err-numpy-ufl"><p><strong>Common error:</strong> mixing NumPy and UFL. Using <code>np.exp</code> on a UFL coordinate, as in the fragment</p>
+<pre class="frag"><code class="language-python">np.exp(x[0])</code></pre>
+<p>where <code>x</code> is the <code>SpatialCoordinate</code>, gives</p>
+<pre class="out">TypeError: loop of ufunc does not support argument 0 of type Indexed which has no callable exp method</pre>
+<p>With <code>np.sin</code> the same message mentions <code>Product</code> instead of <code>Indexed</code>. <code>math.exp</code> fails with <code>Indexed.__float__ returned non-float</code>. <strong>Cause:</strong> <code>x[0]</code> is a symbol, not an array of numbers, and NumPy does not know what to do with it. <strong>Fix:</strong> in forms use <code>ufl.exp</code> and <code>ufl.sin</code>. In the lambda used for <code>interpolate</code> use <code>np.exp</code> and <code>np.sin</code>. The reverse mistake, <code>ufl.exp</code> inside an interpolation lambda, fails with <code>ValueError: Invalid type conversion</code>.</p></aside>
+
+<aside class="warn" id="err-connectivity"><p><strong>Common error:</strong> forgetting the connectivity. Asking for the boundary facets before creating the facet-to-cell table, as in</p>
+<pre class="frag"><code class="language-python">mesh.exterior_facet_indices(domain.topology)</code></pre>
+<p>stops with</p>
+<pre class="out">RuntimeError: Facet to cell connectivity has not been computed.</pre>
+<p><strong>Cause:</strong> the mesh computes this table only on request. <strong>Fix:</strong> call <code>domain.topology.create_connectivity(fdim, tdim)</code> first, with <code>fdim</code> the facet dimension and <code>tdim</code> the cell dimension.</p></aside>
+
+<aside class="warn" id="err-wrong-sign"><p><strong>Common error:</strong> no error message, but a large error such as <code>5.820e+00</code>. <strong>Cause:</strong> the code runs, the data is wrong. A wrong sign or factor in \(f\) means the solver solves a different problem. <strong>Fix:</strong> compute \(-\Delta u_{\mathrm{ex}}\) by hand and compare it with your <code>f</code>.</p></aside>
+
+<aside class="warn" id="err-mpi-print"><p><strong>Common error:</strong> "my output appears twice" under <code>mpirun</code>. <strong>Cause:</strong> every process runs the whole script, so every process prints. <strong>Fix:</strong> guard prints with <code>if comm.rank == 0:</code>. Quantities that differ per process, such as a value computed from only the local part of the data, must be combined across processes before you print them.</p></aside>
+</section>
+
+<section id="practice">
+<h2>6. Check yourself and try it</h2>
+
+<details class="check"><summary>Why does <code>fem.dirichletbc</code> need dofs and not facets? What does <code>locate_dofs_topological</code> give that <code>exterior_facet_indices</code> does not?</summary><div><p>The linear system is indexed by degrees of freedom, so the condition must say which unknowns are fixed. <code>exterior_facet_indices</code> returns mesh entities (edges). <code>locate_dofs_topological</code> converts them to dof numbers of the particular space, which depends on the element. For degree 2 there are more dofs than boundary facets.</p></div></details>
+
+<details class="check"><summary>The variable <code>a</code> in the program has type <code>Form</code>. Has the stiffness matrix been computed at that moment? When does it exist?</summary><div><p>No. A <code>Form</code> is a symbolic description. The matrix is assembled when the solver runs (the <code>solve()</code> call). Before that, only the description exists.</p></div></details>
+
+<details class="check"><summary>A colleague writes <code>f = (np.pi**2 - 1) * np.exp(x[0]) * np.sin(np.pi * x[1])</code> with <code>x = ufl.SpatialCoordinate(domain)</code> and gets a TypeError. Which parts are wrong, and which are fine?</summary><div><p><code>np.exp</code> and <code>np.sin</code> are wrong because <code>x[0]</code> and <code>x[1]</code> are UFL symbols. They must be <code>ufl.exp</code> and <code>ufl.sin</code>. The factor <code>np.pi**2 - 1</code> is a plain number and is fine. So is the product <code>np.pi * x[1]</code>, since a number times a symbol is allowed.</p></div></details>
+
+<div class="try"><h3>Try it</h3>
+<ol>
+<li>Put the program together in your own file from the pieces in section 3. Run it, and check that the dof count is 153 and the error is of the order shown in section 4.</li>
+<li>Change the mesh size and watch how the error behaves. Does it fall like \(h^2\) as claimed? Make a small table like the one in section 4.</li>
+<li>Change the polynomial degree from 1 to 2 and compare both the dof count and the error at the same \(N\). Count the dofs before you run: how many vertices and how many edges does the \(16\times8\) mesh have?</li>
+<li>Choose a different exact solution, for instance \(u=\cos(2x)\,y\,(1-y)\). Compute \(f=-\Delta u\) by hand and give the program the matching boundary data and \(f\). Check that the error is small.</li>
+<li>Run on two MPI processes and confirm that the output is printed once and the result is unchanged.</li>
+</ol>
+<details><summary>Hints</summary><div>
+<p>For 2: a ratio near 4 between successive errors means second order. For 3: for degree 2 on triangles the dofs are the vertices plus one per edge, and the edge count follows from Euler's formula for a triangulated rectangle: vertices minus edges plus cells equals 1. At \(N=8\) the error drops by roughly a factor of sixty compared with degree 1. For 4: the boundary data must be the new \(u\), and \(f\) must be consistent with it, or the error will not be small. Write the new \(f\) with <code>ufl</code> functions and the boundary data with <code>np</code> functions. For 5: look at section 4 and decide which statements need a guard.</p>
+</div></details></div>
+
+<h3>What you learned</h3>
+<ul>
+<li>The weak form for \(-\Delta u=f\) with test functions in \(V_0\) has no boundary term. With \(g\neq0\) the solution splits as \(u_g+u_0\), and in code the condition acts on the dofs.</li>
+<li>Each symbol has a code name: <code>V</code>, <code>u</code>, <code>v</code>, <code>a</code>, <code>L</code>, <code>uh</code>, <code>uD</code>.</li>
+<li>UFL forms are descriptions. Assembly and solution happen inside <code>LinearProblem</code>.</li>
+<li>Boundary conditions go through facets, then dofs, then <code>dirichletbc</code>, and need the connectivity first.</li>
+<li><code>uh.x.array</code> is a NumPy array of the nodal values.</li>
+<li>NumPy functions for NumPy arrays, UFL functions for forms. Never mix them.</li>
+<li>Judge a result by the dof counts and by how the error falls when you refine.</li>
+</ul>
+<p>Next: <a href="ch02.html">Chapter 2, function spaces, degrees of freedom and looking at your solution</a>.</p>
+</section>

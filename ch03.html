@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chapter 3: Boundary conditions | FEniCSx for DA5001</title>
+<meta name="description" content="After this chapter you can impose Dirichlet, Neumann and Robin conditions on any part of the boundary of a mesh. You know why a Dirichlet condition is imposed on degrees of freedom while a Neumann con">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<link rel="stylesheet" href="assets/site.css">
+<script>try{var t=localStorage.getItem("fenicsx-site-theme");if(t)document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<header class="site-head"><div class="inner">
+<a class="brand" href="index.html">FEniCSx for DA5001</a>
+<nav aria-label="Main"><a href="index.html">Home</a><a href="setup/">Setup</a><a href="index.html#chapters" aria-current="page">Chapters</a><a href="errors.html">Common errors</a></nav>
+<button class="theme-toggle" type="button" aria-label="Switch between light and dark theme">Light / dark</button>
+</div></header>
+<main class="band"><div class="wrap">
+<span class="chapter-label">Chapter 3</span>
+<h1>Boundary conditions</h1>
+<p class="lead">After this chapter you can impose Dirichlet, Neumann and Robin conditions on any part of the boundary of a mesh. You know why a Dirichlet condition is imposed on degrees of freedom while a Neumann condition is an extra integral in the load vector. You can predict what happens when you forget that integral, and you know why a problem with Neumann conditions on the whole boundary needs special care.</p>
+<nav class="toc" aria-label="On this page"><b>On this page</b><ol><li><a href="#types">1. Three kinds of boundary condition</a></li><li><a href="#dirichlet">2. Dirichlet conditions on parts of the boundary</a></li><li><a href="#tags">3. Marking boundaries with mesh tags</a></li><li><a href="#neumann">4. Neumann conditions in code</a></li><li><a href="#robin">5. Robin conditions</a></li><li><a href="#pure-neumann">6. Neumann on the whole boundary</a></li><li><a href="#errors">7. Common errors, reproduced</a></li><li><a href="#selfcheck">8. Self-checks and exercises</a></li><li><a href="#summary">What you learned</a></li></ol></nav>
+
+<p>This chapter explains the calls and the mathematics. It does not give a finished program. You assemble the pieces yourself, using the walkthroughs as a guide to what each call needs and returns.</p>
+
+<section id="types">
+<h2>1. Three kinds of boundary condition</h2>
+<p>A PDE alone does not have a unique solution. The boundary conditions complete the problem. Take the one-dimensional intuition first: a string on \([0,1]\), with \(-u'' = f\).</p>
+<ul>
+<li><strong>Dirichlet:</strong> the <em>value</em> is given, for example \(u(0)=0\). You pin the string at a height.</li>
+<li><strong>Neumann:</strong> the <em>slope</em> is given, for example \(u'(1)=s\). You prescribe how steeply the string leaves the end.</li>
+<li><strong>Robin:</strong> a mix of both, \(\alpha u + \partial u/\partial n = r\). The end is attached to a spring.</li>
+</ul>
+<p>In 2D the slope becomes the <em>normal derivative</em> \(\partial u/\partial n = \nabla u\cdot n\), where \(n\) is the unit normal pointing <em>out</em> of the domain \(\Omega\).</p>
+
+<h3>Where the boundary terms come from</h3>
+<p>Start from \(-\Delta u = f\) in \(\Omega\). Multiply by a test function \(v\) and integrate over \(\Omega\). Then integrate by parts (Green's formula):</p>
+\[ \int_\Omega \nabla u\cdot\nabla v\,dx \;-\; \int_{\partial\Omega} (n\cdot\nabla u)\,v\,ds \;=\; \int_\Omega f\,v\,dx . \]
+<p>Split the boundary \(\partial\Omega\) into a part \(\Gamma_D\) where \(u\) is prescribed and a part \(\Gamma_N\) where \(\partial u/\partial n = g\) is prescribed.</p>
+<ul>
+<li>On \(\Gamma_D\) we choose the test functions with \(v=0\). The boundary integral over \(\Gamma_D\) then vanishes, whatever \(n\cdot\nabla u\) is. This is the "why \(v\) vanishes at the boundary" of Lecture 8: we do not know the flux there, so we remove it from the equation.</li>
+<li>On \(\Gamma_N\) the factor \(n\cdot\nabla u\) is known and equals \(g\). The term stays in the equation but moves to the right-hand side as data.</li>
+</ul>
+<p>The result: find \(u\) with \(u=u_D\) on \(\Gamma_D\) such that for all \(v\in V_0\)</p>
+\[ \underbrace{\int_\Omega \nabla u\cdot\nabla v\,dx}_{a(u,v)} \;=\; \underbrace{\int_\Omega f\,v\,dx + \int_{\Gamma_N} g\,v\,ds}_{L(v)} . \]
+
+<h3>Essential and natural</h3>
+<p>A Dirichlet condition is <strong>essential</strong>. It restricts the space the solution lives in, so you must impose it yourself. In code this means: change the linear system so that the chosen degrees of freedom (dofs) get the prescribed values.</p>
+<p>A Neumann condition is <strong>natural</strong>. It is built into the weak form and is satisfied automatically, in the weak sense, by the solution. In code it is one more integral in <code>L</code>. There is nothing to apply to dofs, because a Neumann condition does not fix any nodal value. It says something about a derivative, and the integral encodes it.</p>
+<table>
+<thead><tr><th>Maths</th><th>Code</th></tr></thead>
+<tbody>
+<tr><td>\(V\), \(V_h\) (continuous piecewise polynomials)</td><td><code>V = fem.functionspace(domain, ("Lagrange", 2))</code></td></tr>
+<tr><td>\(u\), \(v\)</td><td><code>ufl.TrialFunction(V)</code>, <code>ufl.TestFunction(V)</code></td></tr>
+<tr><td>\(a(u,v)\)</td><td><code>a = ufl.inner(ufl.grad(u), ufl.grad(v))*ufl.dx</code></td></tr>
+<tr><td>\(L(v)\)</td><td><code>L = f*v*ufl.dx + g*v*ds(3)</code></td></tr>
+<tr><td>\(\int_{\partial\Omega}\dots ds\), \(n\)</td><td><code>ufl.ds</code>, <code>ufl.FacetNormal(domain)</code></td></tr>
+<tr><td>\(u_D\) on \(\Gamma_D\)</td><td><code>fem.dirichletbc(...)</code></td></tr>
+<tr><td>\(u_h\)</td><td><code>uh</code></td></tr>
+</tbody>
+</table>
+
+<h3>The sign of the normal</h3>
+<p>The normal is the <em>outward</em> one. On the bottom side of the unit square \(n=(0,-1)\), so \(\partial u/\partial n = -\partial u/\partial y\). If a problem says "\(\partial u/\partial y = x\) on the bottom", the Neumann datum is \(g=-x\). Forgetting this minus sign is the most common error in Neumann problems (<a href="#err-sign">section 7</a>).</p>
+
+<h3>The running example</h3>
+<p>Throughout this chapter we use \(\Omega=(0,1)^2\) and the exact solution \(u_{\mathrm{ex}}=x\,e^{y}\). Then \(-\Delta u_{\mathrm{ex}} = -x e^{y} =: f\). Its gradient is \((e^y,\ x e^y)\), which gives the data on the four sides.</p>
+<table>
+<thead><tr><th>Side</th><th>Tag</th><th>Normal \(n\)</th><th>Condition</th></tr></thead>
+<tbody>
+<tr><td>left \(x=0\)</td><td>1</td><td>\((-1,0)\)</td><td>Dirichlet \(u=0\)</td></tr>
+<tr><td>right \(x=1\)</td><td>2</td><td>\((1,0)\)</td><td>Robin \(\partial u/\partial n + u = 2e^y\)</td></tr>
+<tr><td>bottom \(y=0\)</td><td>3</td><td>\((0,-1)\)</td><td>Neumann \(\partial u/\partial n = -x\)</td></tr>
+<tr><td>top \(y=1\)</td><td>4</td><td>\((0,1)\)</td><td>Neumann \(\partial u/\partial n = e\,x\)</td></tr>
+</tbody>
+</table>
+<p>Check the right side: \(\partial u/\partial n = e^y\) and \(u = e^y\), so the sum is \(2e^y\). Check the bottom: \(-\partial u/\partial y = -x e^0 = -x\). Check the top: \(\partial u/\partial y = x e^1\).</p>
+<p>Course links: Lecture 1 (boundary conditions and well-posedness), Lecture 8 (why \(v\) vanishes at the boundary), Exercises 10 and 11 (boundary tasks).</p>
+</section>
+
+<section id="dirichlet">
+<h2>2. Dirichlet conditions on parts of the boundary</h2>
+<p>On the whole boundary you can use the recipe of <a href="ch01.html">chapter 1</a>. For a <em>part</em> of the boundary you must say which part. You do that with a <strong>marker function</strong>: a function of the coordinates that returns <code>True</code> for the points you want.</p>
+<div class="walk">
+<div class="step"><pre><code class="language-python">on_left = lambda x: np.isclose(x[0], 0.0)</code></pre><div class="why">The argument <code>x</code> is an array of shape <code>(3, N)</code>: row 0 holds all x-coordinates, row 1 all y-coordinates, row 2 the z-coordinates (zero in 2D). dolfinx calls the marker once with all N points and expects a boolean array of length N. Use <code>np.isclose</code>, never <code>==</code>: computed coordinates carry rounding noise (<a href="#err-isclose">section 7</a>). Write one such function per side.</div></div>
+</div>
+
+<h3>From marker to dofs, two ways</h3>
+<div class="walk">
+<div class="step"><pre><code class="language-python">facets_left = mesh.locate_entities_boundary(domain, fdim, on_left)</code></pre><div class="why"><strong>Step 1 of the topological route: find facets.</strong> Facets are the entities of dimension <code>fdim = tdim - 1</code> (edges in 2D). A boundary facet qualifies when all its vertices satisfy the marker. The call returns an <code>int32</code> array of facet indices. Before it can work in general, the mesh needs the facet-to-cell relation (next section).</div></div>
+<div class="step"><pre><code class="language-python">dofs_L = fem.locate_dofs_topological(V, fdim, facets_left)</code></pre><div class="why"><strong>Step 2: facets to dofs.</strong> This returns the dofs of <code>V</code> that live on those facets, including dofs at vertices and, for P2, at edge midpoints. It works for every element type and scales well to large meshes. The result is an array of dof numbers, not a list of coordinates.</div></div>
+<div class="step"><pre><code class="language-python">dofs_G = fem.locate_dofs_geometrical(V, on_left)</code></pre><div class="why"><strong>Geometrical route.</strong> The marker is applied directly to the coordinates of every dof of the space. It is short, but it finds dofs only, never facets, so it cannot give you a <code>ds</code>. It looks at all dofs, so it is slower on big meshes. It is convenient for a single point such as a corner (section 6).</div></div>
+</div>
+<p>On the 16x16 mesh with P2 both routes give the same set of 33 dofs on the left side:</p>
+<pre class="out">topological and geometrical dofs equal: True (33 dofs)</pre>
+<p>Use the topological route by default, and the geometrical one for a point or when you only need dofs.</p>
+
+<h3>The condition itself: constant or function</h3>
+<div class="walk">
+<div class="step"><pre><code class="language-python">bc_zero = fem.dirichletbc(default_scalar_type(0.0), dofs_L, V)</code></pre><div class="why">A constant value is passed as a scalar of the type dolfinx was built with (<code>default_scalar_type</code>). The three arguments are: the value, the dofs, the function space. The space is needed here because a plain number does not know which space it belongs to.</div></div>
+<div class="step"><pre><code class="language-python">data = fem.Function(V)
+data.interpolate(lambda x: x[0] * np.exp(x[1]))
+bc_data = fem.dirichletbc(data, dofs_L)</code></pre><div class="why">If the data varies in space, interpolate it into a <code>Function</code> and pass that. Now the space is <em>not</em> an argument, because the function carries it. Only the values of <code>data</code> at the chosen dofs are used. (Here the data is \(u_{\mathrm{ex}}\), which is zero on the left side, so both conditions agree. The two solutions differ by \(3\cdot10^{-17}\).) For time-dependent data you create <code>bc_data</code> once and call <code>data.interpolate(...)</code> again in every step (<a href="ch06.html">chapter 6</a>).</div></div>
+</div>
+<p>Conditions on several sides are collected in a Python list, <code>bcs = [bc1, bc2]</code>, which you hand to the solver. A side that appears in no condition is not constrained; see section 4.</p>
+<aside class="legacy"><p><strong>Old FEniCS syntax you will find online:</strong> <code>DirichletBC(V, Constant(0), boundary)</code> with a function <code>boundary(x, on_boundary)</code> and <code>near(x[0], 0)</code>. The <code>np.isclose</code> markers play the role of <code>near</code>. There is no <code>on_boundary</code> argument any more.</p></aside>
+</section>
+
+<section id="tags">
+<h2>3. Marking boundaries with mesh tags</h2>
+<p>For a Dirichlet condition a marker is enough. For Neumann and Robin conditions we need an <em>integral over a part of the boundary</em>. UFL cannot take a marker function, so we label the facets with integers. A <code>meshtags</code> object stores one integer per labelled facet. Then <code>ds(3)</code> means "integrate over the facets labelled 3". The pieces of the construction:</p>
+<div class="walk">
+<div class="step"><pre><code class="language-python">domain.topology.create_connectivity(fdim, tdim)</code></pre><div class="why">The mesh stores only some relations between its entities by default. Here we ask for facet-to-cell. Without it some boundary searches fail with an error (<a href="#err-conn">section 7</a>). Call it once, early.</div></div>
+<div class="step"><pre><code class="language-python">facet_val.append(np.full_like(facets_left, 1))</code></pre><div class="why">For every side you collect its facet array together with an array of the same length filled with the tag number. Doing this in a loop over a dictionary of markers, and printing the length of each facet array, is a good check: each side of a 16x16 mesh has 16 facets, and the run prints <code>tag 1: 16 facets</code> up to tag 4.</div></div>
+<div class="step"><pre><code class="language-python">idx_all = np.concatenate([facets_left, facets_left]).astype(np.int32)</code></pre><div class="why">The arrays of all sides are joined into one array. The type must be <code>int32</code>. (The demonstration joins the same array twice only to show the call. In your own code you join the facets of the four different sides, and the tag values in the same order.)</div></div>
+<div class="step"><pre><code class="language-python">order = np.argsort(facet_idx)
+ft = mesh.meshtags(domain, fdim, facet_idx[order], facet_val[order])</code></pre><div class="why"><code>argsort</code> returns the permutation that sorts the indices. We apply it to the indices <em>and</em> to the values so they stay paired. <code>meshtags</code> documents that it wants sorted indices. A corner point belongs to two sides, but an edge belongs to exactly one, so no facet is tagged twice.</div></div>
+<div class="step"><pre><code class="language-python">ds = ufl.Measure("ds", domain=domain, subdomain_data=ft)</code></pre><div class="why">A boundary measure that knows the tags. <code>ds(2)</code> integrates over the facets tagged 2. <code>ds</code> without a number integrates over <em>all</em> exterior facets, tagged or not. We name it <code>ds</code> so that every <code>ds</code> in your forms is the tagged one. <code>ft.find(1)</code> returns the facets with tag 1, so the same tags can also serve a Dirichlet condition.</div></div>
+</div>
+<p>A useful check: the integral of the constant 1 over each tagged side is the side length. For this mesh the run prints <code>1.0</code> for <code>ds(1)</code> to <code>ds(4)</code>, and <code>4.0</code> for the whole boundary.</p>
+<figure><img src="img/ch03_tags.png" alt="Unit square with a faint triangle mesh. The left side is drawn in thick blue, the right in red, the bottom in green and the top in orange. A legend names tag 1 left Dirichlet, tag 2 right Robin, tag 3 bottom Neumann, tag 4 top Neumann" loading="lazy" width="421" height="469"><figcaption>The four tagged sides of the 16x16 mesh. Tag 1 (blue) carries the Dirichlet condition, tag 2 (red) the Robin condition, tags 3 and 4 the Neumann conditions.</figcaption></figure>
+
+<h3>Normal derivative of a known function</h3>
+<p>When the Neumann datum is the normal derivative of a function you know (useful for tests with an exact solution), you need not work it out for each side.</p>
+<div class="walk">
+<div class="step"><pre><code class="language-python">n = ufl.FacetNormal(domain)
+g_n = ufl.dot(ufl.grad(u_ex), n)</code></pre><div class="why"><code>FacetNormal</code> is the outward unit normal \(n\), defined on each boundary facet. So <code>g_n</code> is \(\nabla u_{\mathrm{ex}}\cdot n\). It makes sense only inside a boundary integral. <code>u_ex</code> must be a UFL expression of <code>ufl.SpatialCoordinate(domain)</code>. In our test the integrals of \((g-g_n)^2\) over tags 3 and 4 print as 0, so the hand-written data \(-x\) and \(e\,x\) agree with it.</div></div>
+</div>
+<aside class="legacy"><p><strong>Old FEniCS syntax you will find online:</strong> <code>MeshFunction("size_t", mesh, 1)</code>, <code>subdomain.mark(mf, 3)</code> and <code>Measure("ds", subdomain_data=mf)</code>. In dolfinx the tags are built by <code>mesh.meshtags</code> from facet indices.</p></aside>
+</section>
+
+<section id="neumann">
+<h2>4. Neumann conditions in code</h2>
+<p>A Neumann condition is a term in <code>L</code>. For our problem, with bottom data \(g=-x\), top data \(g=e\,x\) and the Robin side (next section), the two forms are written like this. The data are UFL expressions of <code>x = ufl.SpatialCoordinate(domain)</code>.</p>
+<div class="walk">
+<div class="step"><pre><code class="language-python">a = (ufl.inner(ufl.grad(u), ufl.grad(v)) * ufl.dx
+     + u * v * ds(2))</code></pre><div class="why">The volume term is the usual stiffness term. The extra term on tag 2 belongs to the Robin side and is explained in section 5.</div></div>
+<div class="step"><pre><code class="language-python">L = (f * v * ufl.dx + g_bot * v * ds(3) + g_top * v * ds(4)
+     + r_right * v * ds(2))</code></pre><div class="why">Each Neumann side contributes \(\int g\,v\,ds\) over its own tag. The left side has no term, because \(v=0\) there. Note the sign built into <code>g_bot</code>: it is \(\partial u/\partial n\) with the outward normal, so \(-x\) and not \(+x\).</div></div>
+</div>
+<p>What remains for you: define <code>f</code>, <code>g_bot</code>, <code>g_top</code>, <code>r_right</code>; pass <code>a</code>, <code>L</code> and a list <code>bcs</code> holding only the left-side condition to <code>LinearProblem</code>; solve. The solver setup is the same as in <a href="ch01.html">chapter 1</a>. With a direct solver the run reproduces the exact solution closely:</p>
+<pre class="out">L2 error 5.45e-06  max nodal 2.09e-05</pre>
+<p>This is the size of the P2 discretisation error on this mesh (<a href="ch04.html">chapter 4</a> treats errors and rates).</p>
+
+<h3>The do-nothing condition</h3>
+<p>What happens on a side where you write neither a Dirichlet condition nor a boundary integral? The weak form contained the term \(\int (n\cdot\nabla u)v\,ds\) there. By dropping it you have implicitly set \(g=0\). That is the homogeneous Neumann condition \(\partial u/\partial n=0\), called the <strong>do-nothing condition</strong>. So a boundary that you leave out of <code>bcs</code> and out of <code>L</code> is automatically a zero-flux boundary. This is convenient when you mean it, and a silent source of wrong answers when you do not.</p>
+<p>To see it, solve the same problem twice: once with the full <code>L</code> above, once with the two Neumann terms deleted. Both runs finish without any warning:</p>
+<pre class="out">Neumann terms included: True   max nodal error = 2.09e-05
+Neumann terms included: False  max nodal error = 9.86e-01</pre>
+<p>The second solution is the correct solution of a different problem, with \(\partial u/\partial n=0\) on the top and bottom. Only a comparison with something you know reveals it.</p>
+<figure><img src="img/ch03_error_compare.png" alt="Two filled contour plots of the nodal error on the unit square with the same blue to red colour scale. Left, with the Neumann terms: almost white everywhere, maximum 2.09e-5. Right, with the terms forgotten: strongly coloured, maximum 9.86e-1" loading="lazy" width="810" height="360"><figcaption>Nodal error \(u_h-u_{\mathrm{ex}}\) with the Neumann terms included (left) and forgotten (right). Same colour scale for both.</figcaption></figure>
+<figure><img src="img/ch03_solution.png" alt="Three-dimensional surface of the computed solution over the unit square, height equal to the solution value, rising from zero on the left side to about 2.7 at the upper right corner" loading="lazy" width="800" height="600"><figcaption>The mixed-condition solution \(u_h\) as a warped surface (<code>warp_by_scalar</code>, factor 0.4). It grows from 0 on the left side to about 2.7 in the upper right corner.</figcaption></figure>
+</section>
+
+<section id="robin">
+<h2>5. Robin conditions</h2>
+<p>A Robin condition \(\alpha u + \partial u/\partial n = r\) on a side \(\Gamma_R\) gives \(\partial u/\partial n = r - \alpha u\). Insert this in the boundary term of the weak form:</p>
+\[ \int_{\Gamma_R}(n\cdot\nabla u)\,v\,ds = \int_{\Gamma_R} r\,v\,ds - \int_{\Gamma_R}\alpha\,u\,v\,ds. \]
+<p>The part with \(r\) is data and goes to \(L\). The part with \(u\) contains the unknown, so it belongs to the bilinear form \(a\); moved to the left it gets a plus sign. The full weak form for our problem is therefore</p>
+\[ \int_\Omega \nabla u\cdot\nabla v\,dx + \int_{\Gamma_R}\alpha\,u\,v\,ds = \int_\Omega f v\,dx + \int_{\Gamma_R} r\,v\,ds + \int_{\Gamma_N} g\,v\,ds, \]
+<p>with \(\alpha=1\), \(r=2e^y\). In code these are the two <code>ds(2)</code> terms in the forms of section 4. Like Neumann, a Robin condition is natural: no <code>dirichletbc</code> is involved. For \(\alpha>0\) the extra term adds a positive boundary contribution to the matrix. The result above, with max nodal error \(2.09\cdot10^{-5}\), was obtained with exactly this treatment.</p>
+</section>
+
+<section id="pure-neumann">
+<h2>6. Neumann on the whole boundary</h2>
+<p>Suppose \(\partial u/\partial n = g\) on <em>all</em> of \(\partial\Omega\). Two things go wrong, and both have a clear reason.</p>
+<ol>
+<li><strong>The solution is not unique.</strong> If \(u\) solves the problem, so does \(u + c\) for every constant \(c\), because only derivatives of \(u\) appear. The stiffness matrix \(A\) with entries \(a(\varphi_j,\varphi_i)\) satisfies \(A\mathbf 1=0\): the constant vector is in its null space, and \(A\) is singular (it has no inverse).</li>
+<li><strong>A solution exists only for compatible data.</strong> Take \(v=1\) in the weak form. Then \(\nabla v=0\) and the left side vanishes. What is left is
+\[ \int_\Omega f\,dx + \int_{\partial\Omega} g\,ds = 0. \]
+If this fails, no solution exists, in the continuous problem and for the linear system.</li>
+</ol>
+<p>This is the general reason why removing the Dirichlet condition from a problem is not only a code change. It changes the mathematical problem. Whenever no Dirichlet or Robin condition is present, you have to deal with the constant yourself.</p>
+<p>For our example, take \(g=\nabla u_{\mathrm{ex}}\cdot n\) on every side. Then \(f\) and \(g\) are compatible exactly, and the computed number is rounding noise.</p>
+
+<h3>Check, then fix</h3>
+<div class="walk">
+<div class="step"><pre><code class="language-python">compat = fem.assemble_scalar(fem.form(f * ufl.dx + g * ufl.ds))</code></pre><div class="why">Check compatibility first. Here <code>ufl.ds</code> has no tag and so means the whole boundary. The run prints <code>9.3e-14</code>, which is zero up to rounding. In a parallel run you would also sum over processes with <code>allreduce</code>.</div></div>
+<div class="step"><pre><code class="language-python">corner = fem.locate_dofs_geometrical(
+    V, lambda x: np.isclose(x[0], 0.0) &amp; np.isclose(x[1], 0.0))</code></pre><div class="why"><strong>Fix 1: pin one dof.</strong> Choose one point, here the corner \((0,0)\), a case where the geometrical search is convenient. Note <code>&amp;</code>, not <code>and</code>, to combine boolean arrays. Then a <code>dirichletbc</code> with a value on that single dof selects one member of the family \(u+c\). The solution then equals \(u_{\mathrm{ex}}\) up to the constant that you chose.</div></div>
+<div class="step"><pre><code class="language-python">nullspace = PETSc.NullSpace().create(constant=True, comm=domain.comm)
+problem.A.setNullSpace(nullspace)</code></pre><div class="why"><strong>Fix 2: tell PETSc about the null space.</strong> <code>problem.A</code> is the assembled matrix inside the <code>LinearProblem</code>. The solver now knows that constants are in its null space and removes that component during the iteration. This is meant for an iterative solver, here conjugate gradients with a hypre preconditioner, which needs no factorisation. No <code>dirichletbc</code> is used.</div></div>
+<div class="step"><pre><code class="language-python">uh3.x.array[:] = uh1.x.array - mean</code></pre><div class="why"><strong>Fix 3: zero mean.</strong> Solve by any method, then subtract \(\frac1{|\Omega|}\int u_h\,dx\). Compare to the exact solution after subtracting its mean in the same way. You compute the mean with an <code>assemble_scalar</code> of \(u_h\,dx\), divided by the area.</div></div>
+</div>
+<p>Results of the three fixes on the 16x16 mesh with P2 (errors measured after removing the constant):</p>
+<pre class="out">fix 1 (pin)       error up to constant = 2.10e-05
+fix 2 (nullspace) error up to constant = 1.97e-05  (CG iterations: 4)
+fix 3 (zero mean) error against u_ex - mean(u_ex) = 2.10e-05</pre>
+<aside class="warn"><p><strong>Warning:</strong> if you simply drop the Dirichlet condition and use LU on the singular matrix, the run can appear to work, because rounding makes the matrix look invertible. The answer is then an arbitrary member of the family and can differ between machines and PETSc builds. Do not rely on it.</p></aside>
+
+<h3>Incompatible data</h3>
+<p>Now replace \(f\) by \(f+1\). The compatibility integral becomes \(1\) instead of \(0\):</p>
+<pre class="out">bad f: compatibility = 1.000
+bad f: pinned solve returns numbers, error up to constant = 3.10e+00
+bad f CG: reason -4 DIVERGED_DTOL its 7</pre>
+<p>The pinned direct solve still returns numbers, without any warning, but they solve nothing sensible. The iterative solver with the null space stops after 7 iterations with the reason <code>DIVERGED_DTOL</code>, because the system has no solution. If you see a negative convergence reason in a Neumann problem, check compatibility first. The point of this section is general: it is about \(f\) and \(g\), not about one particular problem.</p>
+</section>
+
+<section id="errors">
+<h2>7. Common errors, reproduced</h2>
+<p>These come from a private scratch script, run on a 4x4 mesh (the sign test on the 16x16 mesh of this chapter).</p>
+
+<h3 id="err-isclose">Using <code>==</code> instead of <code>np.isclose</code></h3>
+<pre class="out">dofs with x == 0.0      : 4
+dofs with isclose(x, 0) : 9
+distinct x values near 0: [-5.38557018e-18  0.00000000e+00  5.38557018e-18]
+locate_dofs_geometrical with ==: 4  with isclose: 9</pre>
+<aside class="warn"><p><strong>Common error:</strong> no error message at all. Only 4 of the 9 P2 dofs on the left side are found, so the Dirichlet condition is imposed on part of the side, and the rest behaves like a do-nothing side. <strong>Cause:</strong> dof coordinates are computed, so a point on \(x=0\) may be \(5.4\cdot10^{-18}\). (Mesh vertices happened to be exact here: <code>locate_entities_boundary</code> found 4 facets with both markers. That is luck, not a rule.) <strong>Fix:</strong> use <code>np.isclose(x[0], 0.0)</code> in every marker.</p></aside>
+
+<h3 id="err-tag">A wrong tag number</h3>
+<pre class="out">length ds(1): 1.0
+length ds(5): 0.0</pre>
+<aside class="warn"><p><strong>Common error:</strong> <code>ds(5)</code> when only tag 1 (or 1 to 4) exists. FEniCSx does not complain. The integral is simply zero, so your Neumann term disappears and that side becomes a do-nothing side. <strong>Fix:</strong> assemble <code>1.0*ds(t)</code> for each tag and compare with the length you expect.</p></aside>
+
+<h3 id="err-conn">Missing <code>create_connectivity</code></h3>
+<pre class="out">RuntimeError: Facet to cell connectivity has not been computed.</pre>
+<aside class="warn"><p><strong>Common error:</strong> the message above, raised by <code>mesh.exterior_facet_indices(domain.topology)</code> on a fresh mesh. <strong>Cause:</strong> the facet-to-cell relation is not stored by default. <strong>Fix:</strong> call <code>domain.topology.create_connectivity(fdim, tdim)</code> first. In my run <code>locate_entities_boundary</code> did not need it, but do not count on that.</p></aside>
+
+<h3 id="err-type">A plain number without the function space</h3>
+<pre class="out">TypeError: __init__(): incompatible function arguments. The following argument types are supported:
+    1. __init__(self, g: ndarray[dtype=float64, order='C', writable=False], dofs: ndarray[dtype=int32, shape=(*), order='C', writable=False], V: dolfinx.cpp.fem.FunctionSpace_float64) -> None
+    2. __init__(self, g: dolfinx.cpp.fem.Constant_float64, dofs: ndarray[dtype=int32, shape=(*), order='C', writable=False], V: dolfinx.cpp.fem.FunctionSpace_float64) -> None
+    ...</pre>
+<aside class="warn"><p><strong>Common error:</strong> passing a Python <code>0.0</code> and the dofs, but no space (the message continues with more overloads). <strong>Cause:</strong> the overloads with a constant need <code>V</code> as third argument; only the overload with a <code>Function</code> works without it, because the function knows its space. <strong>Fix:</strong> <code>fem.dirichletbc(default_scalar_type(0.0), dofs, V)</code>.</p></aside>
+
+<h3 id="err-sign">The Neumann sign</h3>
+<pre class="out">sign error (+x on bottom) max nodal error = 7.95e-01</pre>
+<aside class="warn"><p><strong>Common error:</strong> no message, but an error of order one instead of \(2\cdot10^{-5}\). Writing \(+x\) on the bottom, where the outward normal is \((0,-1)\), flips the sign of the flux. <strong>Fix:</strong> write down \(n\) for each side, or let UFL do it with <code>ufl.dot(ufl.grad(u_ex), n)</code>.</p></aside>
+
+<aside class="note"><p>About unsorted tag indices: the documentation asks for sorted indices. In the version used here an unsorted list was accepted without an error and gave the right side length in my test. Still, always sort. Another version may behave differently, and it costs one line.</p></aside>
+</section>
+
+<section id="selfcheck">
+<h2>8. Self-checks and exercises</h2>
+<details class="check"><summary>Why does a Neumann condition not appear in the list <code>bcs</code>?</summary><div><p>It is natural. The boundary integral of \((n\cdot\nabla u)v\) is replaced by data and sits in <code>L</code> as <code>g*v*ds</code>. It fixes no nodal value, so there is nothing to impose on dofs. A Dirichlet condition is essential: it restricts the space and must be imposed on the dofs.</p></div></details>
+<details class="check"><summary>You forget the term on one side where \(g\neq 0\). Which condition do you actually solve, and does the program warn you?</summary><div><p>\(\partial u/\partial n = 0\) on that side (the do-nothing condition). The solver returns a valid solution of that other problem and gives no warning.</p></div></details>
+<details class="check"><summary>Why is the matrix singular when every side is Neumann, and what must hold for a solution to exist?</summary><div><p>Constants have zero gradient, so \(A\mathbf 1=0\). A solution exists only if \(\int_\Omega f\,dx+\int_{\partial\Omega}g\,ds=0\) (take \(v=1\) in the weak form).</p></div></details>
+
+<div class="try"><h3>Try it</h3><ol>
+<li>Turn the left side of the running example into a Neumann side with \(\partial u/\partial n = -e^y\). What must change in the conditions list and in <code>L</code>? Is the matrix still regular? Check by comparing with \(u_{\mathrm{ex}}\).</li>
+<li>Make the top side Dirichlet with \(u=e\,x\) and keep the left side Neumann as in 1. Which term must you remove from <code>L</code>?</li>
+<li>Replace all four sides by Robin conditions with \(\alpha=1\) and \(r=u_{\mathrm{ex}}+\nabla u_{\mathrm{ex}}\cdot n\). Do you need any <code>bcs</code>?</li>
+<li>For the all-Neumann problem, make \(f\) incompatible on purpose. Which two things do you observe, one with a direct pinned solve and one with CG and a null space?</li>
+</ol>
+<details><summary>Hints</summary><div>
+<p>1. A side with no Dirichlet condition needs an integral instead. The Robin term on the right keeps the matrix regular, since it is positive on part of the boundary.</p>
+<p>2. A side that is Dirichlet takes part in the conditions list, not in <code>L</code>. Reuse the pattern of section 2.</p>
+<p>3. Think about which terms in the weak form of section 5 exist on every side, and what they do to the null space of section 6.</p>
+<p>4. Compute the compatibility number first, then compare the size of the solution and the reason code of the iterative solver with the compatible case.</p>
+</div></details></div>
+</section>
+
+<section id="summary">
+<h2>What you learned</h2>
+<ul>
+<li>Dirichlet conditions are essential: imposed on dofs with <code>fem.dirichletbc</code>. Neumann and Robin conditions are natural: extra terms in \(L\) (and in \(a\) for Robin) with <code>ds</code>.</li>
+<li>Marker functions use <code>np.isclose</code>. Facets come from <code>locate_entities_boundary</code>, dofs from <code>locate_dofs_topological</code>.</li>
+<li>Tags are built with <code>mesh.meshtags</code> and used through <code>ufl.Measure("ds", subdomain_data=ft)</code> and <code>ds(i)</code>.</li>
+<li>Leaving a side out gives \(\partial u/\partial n=0\) without a warning. Check each tagged side by its length.</li>
+<li>The outward normal fixes the signs. <code>ufl.FacetNormal</code> computes \(n\).</li>
+<li>With Neumann conditions on the whole boundary you need \(\int f + \int g = 0\) and one of: pin a dof, set a PETSc null space, or fix the mean.</li>
+</ul>
+<p>Next: <a href="ch04.html">Chapter 4, Errors, convergence and expected rates</a>.</p>
+</section>
+
+<div class="done-row"><label><input type="checkbox" data-done="ch03"> Mark chapter 3 as done (saved in this browser only)</label></div>
+<div class="pager"><a class="prev" href="ch02.html"><small>Previous</small>Chapter 2: Function spaces, degrees of freedom and looking at your solution</a><a class="next" href="ch04.html"><small>Next</small>Chapter 4: Errors, convergence and expected rates</a></div>
+</div></main>
+<footer class="site-foot band"><div class="wrap">
+<p>Unofficial study material for DA5001 Numerical Analysis II. Code runs on your own computer in the <code>fenicsx-env</code> environment (dolfinx 0.11, Python 3.12). Not affiliated with the course page or compendium.</p>
+</div></footer>
+</body>
+</html>

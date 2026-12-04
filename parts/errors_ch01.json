@@ -1,0 +1,32 @@
+[
+ {
+  "error": "TypeError: LinearProblem.__init__() missing 1 required keyword-only argument: 'petsc_options_prefix'",
+  "cause": "In dolfinx 0.11 LinearProblem requires the keyword petsc_options_prefix; older examples omit it.",
+  "fix": "Add petsc_options_prefix=\"some_name_\" (any string ending in an underscore) to the LinearProblem call.",
+  "section": "ch01.html#err-prefix"
+ },
+ {
+  "error": "TypeError: loop of ufunc does not support argument 0 of type Indexed which has no callable exp method",
+  "cause": "np.exp or np.sin was applied to a UFL symbol such as x[0] of SpatialCoordinate.",
+  "fix": "Use ufl.exp and ufl.sin inside forms; use np.exp and np.sin only in the lambda passed to interpolate.",
+  "section": "ch01.html#err-numpy-ufl"
+ },
+ {
+  "error": "RuntimeError: Facet to cell connectivity has not been computed.",
+  "cause": "exterior_facet_indices needs the facet-to-cell connectivity, which the mesh computes only on request.",
+  "fix": "Call domain.topology.create_connectivity(fdim, tdim) before mesh.exterior_facet_indices.",
+  "section": "ch01.html#err-connectivity"
+ },
+ {
+  "error": "Program runs but the max nodal error is of order 1 (for example 5.8)",
+  "cause": "The data are inconsistent, for instance a wrong sign or factor in f, so a different problem is solved exactly.",
+  "fix": "Compute -Laplace(u_ex) by hand and compare with f; check that boundary data and f belong to the same exact solution.",
+  "section": "ch01.html#err-wrong-sign"
+ },
+ {
+  "error": "Every line of output appears twice under mpirun -n 2",
+  "cause": "Every MPI process runs the whole script and prints.",
+  "fix": "Guard prints with if comm.rank == 0: and combine per-process quantities across processes before printing.",
+  "section": "ch01.html#err-mpi-print"
+ }
+]

@@ -1,0 +1,244 @@
+<h1>Time-dependent problems: the heat equation</h1>
+<p class="lead">After this chapter you can explain how Backward Euler turns \(u_t - \Delta u = f\) into one linear system per time step, which pieces of that system change from step to step and which do not, and how the FEniCSx calls for a time loop fit together. You will also know how to store a time series for ParaView, how to make an animated GIF without ParaView, and how to measure the first-order convergence in \(\Delta t\). This chapter explains the building blocks. You put them together yourself, with the demo script and the exercise sheet from the course.</p>
+
+<section id="time-discretisation">
+<h2>From PDE to semi-discrete to fully discrete</h2>
+<p>The heat equation on a domain \(\Omega\) is</p>
+\[ u_t - \Delta u = f \ \text{ in } \Omega,\ t>0, \qquad u = g \ \text{ on } \partial\Omega, \qquad u(\cdot,0) = u_0 . \]
+<p>Multiply by a test function \(v \in V_0\), integrate over \(\Omega\), and integrate the Laplace term by parts. The boundary term vanishes because \(v = 0\) on the Dirichlet boundary. The weak form reads: find \(u(t)\) with the right boundary values such that</p>
+\[ (u_t, v) + (\nabla u, \nabla v) = (f, v) \qquad \text{for all } v \in V_0 . \]
+<p>Here \((\cdot,\cdot)\) is the \(L^2\) inner product, as in the course. Write \(u_h(x,t) = \sum_j \xi_j(t)\,\varphi_j(x)\). The hat functions \(\varphi_j\) depend only on \(x\) and the coefficients \(\xi_j\) only on \(t\). Testing with \(v = \varphi_i\) gives the <em>semi-discrete</em> system (discrete in space, still continuous in time)</p>
+\[ M \xi'(t) + A \xi(t) = b(t), \qquad M_{ij} = (\varphi_j,\varphi_i),\quad A_{ij} = (\nabla\varphi_j,\nabla\varphi_i),\quad b_i = (f,\varphi_i). \]
+<p>This is the system from Lecture 12. It is a system of ordinary differential equations, so any ODE method applies. This tutorial uses only <strong>Backward Euler</strong>. Replace \(\xi'\) by a difference quotient and evaluate everything else at the <em>new</em> time level \(t_{n+1}\):</p>
+\[ M\,\frac{\xi^{n+1}-\xi^{n}}{\Delta t} + A\,\xi^{n+1} = b^{n+1} \quad\Longleftrightarrow\quad (M + \Delta t\,A)\,\xi^{n+1} = M\xi^{n} + \Delta t\, b^{n+1}. \]
+<p>In function language, with \(u^n\) the solution at time level \(n\):</p>
+\[ (u^{n+1}, v) + \Delta t\,(\nabla u^{n+1}, \nabla v) = (u^{n}, v) + \Delta t\,(f^{n+1}, v) . \]
+<p>Look at which pieces change from step to step.</p>
+<ul>
+<li>The left-hand side matrix \(M + \Delta t A\) depends on the mesh, the space and \(\Delta t\). None of them changes during the run, so this matrix is <strong>constant in time</strong>.</li>
+<li>The right-hand side contains \(u^n\), which changes in every step, and \(f^{n+1}\), which may change. If the boundary values \(g\) depend on time, they change too, but they only enter the right-hand side (more on this in the section on <a href="#version-2">version 2</a>).</li>
+</ul>
+<p>This is the whole point of the chapter: a good time loop builds the constant part once and rebuilds only the part that changes.</p>
+<p>The course also treats Forward Euler, the explicit alternative. This tutorial does not use it. Backward Euler needs no restriction on \(\Delta t\) for stability, in line with the stability notions of Lectures 4 and 5. The section on <a href="#large-dt">large time steps</a> shows this in a run.</p>
+
+<table>
+<thead><tr><th>Symbol</th><th>Meaning</th><th>Code</th></tr></thead>
+<tbody>
+<tr><td>\(V_h\)</td><td>P1 or P2 space</td><td><code>V = fem.functionspace(domain, ("Lagrange", 1))</code></td></tr>
+<tr><td>\(u^{n+1}\), \(v\)</td><td>trial and test function</td><td><code>u, v = ufl.TrialFunction(V), ufl.TestFunction(V)</code></td></tr>
+<tr><td>\(u^n\)</td><td>previous time level</td><td><code>u_n = fem.Function(V)</code></td></tr>
+<tr><td>\(\Delta t\)</td><td>time step</td><td><code>dt = fem.Constant(domain, ...)</code></td></tr>
+<tr><td>\(t\)</td><td>current time</td><td><code>t = fem.Constant(domain, ...)</code></td></tr>
+<tr><td>\(a(u,v)\)</td><td>constant matrix \(M+\Delta t A\)</td><td><code>a_form</code></td></tr>
+<tr><td>\(L(v)\)</td><td>changing right-hand side</td><td><code>L_form</code></td></tr>
+<tr><td>\(u_h^{n+1}\)</td><td>new solution</td><td><code>uh</code></td></tr>
+<tr><td>\(g\)</td><td>boundary values</td><td><code>uD</code> (a <code>Function</code>)</td></tr>
+</tbody>
+</table>
+<p>The right-hand side \(L\) is \((u^n + \Delta t f^{n+1}, v)\). Writing the two forms is a short exercise in UFL once you have the weak form above. Do it on paper first, then check your result against the demo script from the course.</p>
+</section>
+
+<section id="code-pieces">
+<h2>Code pieces for a time loop</h2>
+<h3>Constants that you can change without recompiling</h3>
+<p>FEniCSx compiles a form into fast C code the first time it is assembled. If \(\Delta t\) were a plain Python float, every new value would mean a new form and a new compilation. A <code>fem.Constant</code> is a small box that lives inside the compiled form. You change its content with <code>.value</code>, and the same compiled form is reused:</p>
+<pre class="frag"><code class="language-python">dt = fem.Constant(domain, default_scalar_type(dt_value))</code></pre>
+<p>and, for time-dependent data, a second one for the clock:</p>
+<pre class="frag"><code class="language-python">t = fem.Constant(domain, default_scalar_type(0.0))</code></pre>
+<p>Inside the loop, before assembling the vector, you set the new time:</p>
+<pre class="frag"><code class="language-python">t.value = (n + 1) * dt_value          # time level n+1</code></pre>
+<p>Use one constant for \(\Delta t\) and, when \(f\) or the boundary data depend on time, one for \(t\).</p>
+<h3>The previous solution as a Function</h3>
+<p><code>u_n</code> is a <code>fem.Function</code> that appears in the right-hand side form. Whatever values it holds are used when that form is assembled. After each solve you copy the new solution into it:</p>
+<pre class="frag"><code class="language-python">u_n.x.array[:] = uh.x.array</code></pre>
+<p>The <code>[:]</code> matters. It writes into the existing array, so the compiled form still sees the new values. Writing <code>u_n = uh</code> would only give the same Python name to a second object, and <code>u_n</code> would then change together with <code>uh</code> inside the solve, which is not what the scheme says.</p>
+<h3>Initial condition by interpolation</h3>
+<p>The initial condition \(u_0\) is put into <code>u_n</code> by <code>u_n.interpolate(...)</code>, exactly like boundary data in <a href="ch03.html">Chapter 3</a>. The function you pass receives an array <code>x</code> of shape <code>(3, number_of_points)</code> and must return one value per point. A fresh <code>Function</code> holds zeros, which is already the right initial condition when \(u_0 = 0\).</p>
+<h3>Time inside UFL expressions</h3>
+<p>For a source \(f(x,t)\) combine <code>ufl.SpatialCoordinate</code> for \(x\) with the constant <code>t</code>:</p>
+<pre class="frag"><code class="language-python">x = ufl.SpatialCoordinate(domain)
+space = ufl.exp(x[0]) * ufl.sin(ufl.pi * x[1])</code></pre>
+<p>Changing <code>t.value</code> changes \(f\) in every form that contains <code>t</code>. Boundary data are different. They live in the <code>Function</code> <code>uD</code>, which is filled by interpolation, and interpolation is not a UFL expression that remembers <code>t</code>. So you must call <code>uD.interpolate(...)</code> again in every step. A Python function that reads <code>t.value</code> when it is called does the job:</p>
+<pre class="frag"><code class="language-python">uD.interpolate(exact_numpy)           # new boundary values</code></pre>
+<aside class="note"><p>Why the difference? A UFL expression is a recipe that is evaluated when the form is assembled, so it sees the current value of a <code>Constant</code>. An interpolated <code>Function</code> is a table of numbers, computed once at the moment you call <code>interpolate</code>.</p></aside>
+</section>
+
+<section id="version-1">
+<h2>Version 1: LinearProblem in the loop</h2>
+<p>Two test problems appear in this chapter. The first is a <em>hot wall plate</em>: the plate \((0,2)\times(0,1)\) starts at \(u=0\). From \(t=0\) the left side \(x=0\) is held at \(u=1\), the other three sides at \(u=0\), and \(f=0\). The run uses Backward Euler with \(\Delta t = 0.01\) for 50 steps (\(T=0.5\)) on an \(80\times 40\) triangle mesh with P1. The second problem, with a known exact solution, comes in the convergence section.</p>
+<p>The shortest way to code the loop uses the same <code>LinearProblem</code> as in <a href="ch01.html">Chapter 1</a>. You create it once, before the loop, and pass the existing function <code>uh</code> as the place for the answer:</p>
+<div class="walk">
+<div class="step"><pre><code class="language-python">problem = LinearProblem(a, L, bcs=[bc], u=uh,
+                        petsc_options={"ksp_type": "preonly", "pc_type": "lu"},
+                        petsc_options_prefix="heat1_")</code></pre><div class="why">The problem object stores the forms \(a\) and \(L\), the boundary condition and the solver choice. With <code>u=uh</code> every solve writes into the same <code>uh</code>. <code>petsc_options_prefix</code> is a required keyword in dolfinx 0.11; the prefix must be a string that is unique among your problems. <code>preonly</code> plus <code>lu</code> means: no iterations, a direct solve.</div></div>
+<div class="step"><pre><code class="language-python">problem.solve()
+u_n.x.array[:] = uh.x.array</code></pre><div class="why">Inside the loop: solve for \(u^{n+1}\), then copy it to <code>u_n</code> so that the next step starts from it. The forms refer to <code>u_n</code>, so nothing else has to be told about the new data.</div></div>
+</div>
+<p>The glue (mesh, space, boundary condition, forms, the <code>for</code> loop and the printing) is up to you. The calls above fit into it as written.</p>
+<p>This is correct and short, but every call of <code>problem.solve()</code> assembles the matrix again, assembles the vector, and computes a new LU factorisation. The matrix is the same in every step, so most of that work is wasted.</p>
+</section>
+
+<section id="version-2">
+<h2>Version 2: assemble once, reuse the solver</h2>
+<p>Split the work into what happens once and what happens per step. The calls live in <code>dolfinx.fem.petsc</code> and use PETSc objects directly, so they work one level below <code>LinearProblem</code>.</p>
+<h3>Once, before the loop</h3>
+<div class="walk">
+<div class="step"><pre><code class="language-python">A = assemble_matrix(a_form, bcs=[bc])
+A.assemble()</code></pre><div class="why"><code>a_form</code> is the compiled form <code>fem.form(a)</code>. <code>assemble_matrix</code> builds the PETSc matrix for \(M+\Delta t A\). Passing <code>bcs=[bc]</code> replaces the boundary rows and columns by identity rows, so boundary dofs are decoupled from the rest. <code>A.assemble()</code> finishes the matrix so that PETSc can use it.</div></div>
+<div class="step"><pre><code class="language-python">b = create_vector(V)</code></pre><div class="why">A PETSc vector with one entry per dof. In dolfinx 0.11 the argument is the function space. Passing a form raises a <code>TypeError</code> (see the common errors below).</div></div>
+<div class="step"><pre><code class="language-python">solver = PETSc.KSP().create(domain.comm)
+solver.setOperators(A)</code></pre><div class="why">KSP is PETSc's linear-solver object. It is told which matrix it will solve with.</div></div>
+<div class="step"><pre><code class="language-python">solver.setType("preonly")
+solver.getPC().setType("lu")</code></pre><div class="why">The same choice as before: no iterations, a direct LU solve. PETSc computes the factorisation of \(A\) at the first <code>solve</code> and keeps it. Every later step costs only a forward and a backward substitution.</div></div>
+</div>
+<h3>In every step</h3>
+<p>The right-hand side vector is rebuilt in four moves, always in this order. Each fragment below shows one move.</p>
+<div class="walk">
+<div class="step"><pre><code class="language-python">with b.localForm() as b_local:
+    b_local.set(0.0)
+assemble_vector(b, L_form)</code></pre><div class="why">First set \(b\) to zero, then add the new contributions \((u^n + \Delta t f^{n+1}, \varphi_i)\). <code>assemble_vector</code> <em>adds</em> into the vector. If you skip the zeroing, old values stay and \(b\) piles up from step to step.</div></div>
+<div class="step"><pre><code class="language-python">apply_lifting(b, [a_form], bcs=[[bc]])</code></pre><div class="why">The boundary rows of the matrix were replaced by identity rows, but the unknowns next to the boundary still have couplings to boundary dofs in the original matrix. Those couplings multiply known values \(g\), so they belong on the right-hand side. Lifting subtracts \(a(g,\varphi_i)\) from \(b_i\) for the interior rows. The values \(g\) are read from <code>uD</code> at the moment of the call. This is why changing <code>uD</code> only affects the vector.</div></div>
+<div class="step"><pre><code class="language-python">b.ghostUpdate(addv=PETSc.InsertMode.ADD_VALUES, mode=PETSc.ScatterMode.REVERSE)</code></pre><div class="why">In a parallel run some dofs are shared with other MPI processes. This call adds the contributions that were computed on a neighbour back to the owner. On a single process it changes nothing, but leave it in so the code is correct in parallel.</div></div>
+<div class="step"><pre><code class="language-python">set_bc(b, [bc])</code></pre><div class="why">Writes the boundary values themselves into the boundary entries of \(b\), so that the identity rows of the matrix return \(u = g\) there. It must come after lifting and the ghost update: lifting and the ghost update would otherwise add to entries that <code>set_bc</code> has just set.</div></div>
+<div class="step"><pre><code class="language-python">solver.solve(b, uh.x.petsc_vec)
+uh.x.scatter_forward()</code></pre><div class="why">Solve \(A\xi = b\) and write the answer straight into the vector behind <code>uh</code>. <code>scatter_forward</code> updates ghost values in parallel. Then copy <code>uh</code> into <code>u_n</code> as before.</div></div>
+</div>
+<p>If the boundary data depend on time, the matrix still does not change, because the data enter only through <code>apply_lifting</code> and <code>set_bc</code>, which act on the vector. You only call <code>uD.interpolate(...)</code> before assembling the vector of each step.</p>
+<h3>Do both versions agree, and how much faster is version 2?</h3>
+<p>The check you should build into your own code: run both versions on the hot wall plate and compare the two solution arrays with <code>np.max(np.abs(uh1.x.array - uh2.x.array))</code>. They solve the same linear systems, so the difference should be at rounding level. A real run on the 80x40 P1 mesh with 50 steps printed:</p>
+<pre class="out">version 1 (LinearProblem in the loop): 0.26 s for 50 steps
+version 2 (assemble once, reuse KSP):  0.04 s for 50 steps
+speed-up: 7.0x
+max |uh1 - uh2| = 0.00e+00
+max uh = 1.0000, mean uh = 0.1365</pre>
+<p>The two arrays agree exactly in this run, and version 2 is several times faster. Timings depend on your computer, so compare the ratio, not the seconds. The gap grows with the number of steps and with the mesh size, because the factorisation is the expensive part and version 2 does it once.</p>
+</section>
+
+<section id="large-dt">
+<h2>Backward Euler and large time steps</h2>
+<p>Backward Euler needs no step-size restriction for stability. To see it, run the hot wall plate up to \(T=0.5\) with a single step of \(\Delta t = 0.5\), with 10 steps (\(\Delta t = 0.05\)) and with 50 steps, and print the smallest and largest value of \(u_h\) at the end. A real run printed:</p>
+<pre class="out">   dt    steps   min u      max u
+ 0.500      1    0.00000   1.00000
+ 0.050     10    0.00000   1.00000
+ 0.010     50    0.00000   1.00000</pre>
+<p>All three runs stay between 0 and 1, which is the physically right range. A single huge step is of course not accurate. It is only stable. Accuracy is the topic of the next section.</p>
+<p>Now compare with your lecture notes on Forward Euler. See the "Try it" list at the end for how to find out what happens there.</p>
+</section>
+
+<section id="time-dependent-data">
+<h2>Time-dependent boundary data and source: convergence in time</h2>
+<p>To measure an error we need a problem with a known solution. Take \(\Omega=(0,2)\times(0,1)\) and</p>
+\[ u(x,y,t) = (1+t^2)\, e^{x}\sin(\pi y). \]
+<p>Insert it into \(u_t - \Delta u\). Since \(\Delta(e^x \sin \pi y) = (1-\pi^2) e^x \sin\pi y\), we get</p>
+\[ f(x,y,t) = \bigl(2t + (\pi^2-1)(1+t^2)\bigr)\, e^{x}\sin(\pi y). \]
+<p>The boundary data are \(g = u\) on the whole boundary, so they change with time. The initial value is \(u_0 = e^x \sin \pi y\). The code differs from the hot wall plate in three places.</p>
+<div class="walk">
+<div class="step"><pre><code class="language-python">f = (2 * t + (ufl.pi**2 - 1) * (1 + t**2)) * space</code></pre><div class="why">The source as a UFL expression. <code>space</code> is \(e^x\sin\pi y\) built from <code>SpatialCoordinate</code> (see above) and <code>t</code> is the <code>fem.Constant</code>. Changing <code>t.value</code> changes \(f\) without recompiling.</div></div>
+<div class="step"><pre><code class="language-python">L_form = fem.form((u_n + dt * f) * v * ufl.dx)</code></pre><div class="why">\(L(v) = (u^n + \Delta t f^{n+1}, v)\), the right-hand side of the first section.</div></div>
+<div class="step"><pre><code class="language-python">def exact_numpy(xx):
+    return (1 + t.value**2) * np.exp(xx[0]) * np.sin(np.pi * xx[1])</code></pre><div class="why">The same formula as a NumPy function for <code>interpolate</code>. It reads <code>t.value</code> when it is called, so the same function gives the initial condition (at \(t=0\)), the boundary data at each later time and, at the end, the exact solution for the error.</div></div>
+<div class="step"><pre><code class="language-python">t.value = (n + 1) * dt_value          # time level n+1
+uD.interpolate(exact_numpy)           # new boundary values</code></pre><div class="why">Backward Euler evaluates \(f\) and \(g\) at the <em>new</em> time \(t_{n+1}\). Update both at the start of each step, before assembling the vector. If you forget the second line the boundary stays frozen at its initial values, and no error message tells you.</div></div>
+</div>
+<p>The error is the maximum over all dofs at \(T=1\) of \(|u_h - u|\), where \(u\) is interpolated into \(V\) (the nodal error from <a href="ch04.html">Chapter 4</a>). Two settings are used: P2 on a \(32\times16\) mesh, where the space error is small, and P1 on a \(64\times 32\) mesh. The time step is halved four times. A real run printed:</p>
+<pre class="out">P2, 32x16
+  dt        max nodal error at T=1   rate
+  0.2000    6.624e-02
+  0.1000    3.316e-02                1.00
+  0.0500    1.658e-02                1.00
+  0.0250    8.289e-03                1.00
+  0.0125    4.143e-03                1.00
+P1, 64x32
+  dt        max nodal error at T=1   rate
+  0.2000    6.761e-02
+  0.1000    3.456e-02                0.97
+  0.0500    1.800e-02                0.94
+  0.0250    9.734e-03                0.89
+  0.0125    5.612e-03                0.79</pre>
+<figure><img src="img/ch06_convergence.png" alt="Log-log plot of the maximum nodal error at T=1 against the time step for P2 and P1, with a dashed reference line of slope one" loading="lazy" width="600" height="456"><figcaption>Error against \(\Delta t\). The P2 curve follows the \(O(\Delta t)\) line. The P1 curve bends away from it.</figcaption></figure>
+<p>The rate in each row is \(\log(e_{k-1}/e_k)/\log 2\). With P2 it is 1.00 in every row: Backward Euler is first order in time. With P1 it drops (0.97, 0.94, 0.89, 0.79) because the error has two parts,</p>
+\[ \text{total error} \approx \underbrace{C_1\, \Delta t}_{\text{time error}} + \underbrace{C_2\, h^{2}}_{\text{space error (P1)}} . \]
+<p>For small \(\Delta t\) the space error, which does not depend on \(\Delta t\), dominates, and halving \(\Delta t\) no longer helps. This is the same idea as in Lecture 7: the total FEM error is an interpolation error plus a projection error, and you can reduce the total only by reducing both. In practice, refine the mesh and the time step together.</p>
+<aside class="note"><p>The exact solution is quadratic in \(t\), so Backward Euler is not exact for it. That is why a time error is visible at all.</p></aside>
+</section>
+
+<section id="paraview-output">
+<h2>Output for ParaView</h2>
+<p>To look at all time steps afterwards, write them to files. First give the function a name, because the default name is <code>f</code> and ParaView would show that:</p>
+<pre class="frag"><code class="language-python">uh.name = "u"          # the name ParaView will show</code></pre>
+<p>dolfinx offers three writers. Create the writer before the loop, call <code>write</code> inside the loop with the current time, and close it after the loop.</p>
+<div class="walk">
+<div class="step"><pre><code class="language-python">vtx = io.VTXWriter(domain.comm, "heat.bp", [uh])</code></pre><div class="why"><strong>VTXWriter</strong> uses ADIOS2 and writes a folder <code>heat.bp</code>. The list holds the functions to store, so you can write several in one file. Per step: <code>vtx.write(t)</code>. At the end: <code>vtx.close()</code>.</div></div>
+<div class="step"><pre><code class="language-python">xdmf = io.XDMFFile(domain.comm, "heat.xdmf", "w")
+xdmf.write_mesh(domain)</code></pre><div class="why"><strong>XDMFFile</strong> needs the mesh written once, before any function. Per step: <code>xdmf.write_function(uh, t)</code>. At the end: <code>xdmf.close()</code>. The numbers go into <code>heat.h5</code> and the description into <code>heat.xdmf</code>. Keep both files in the same folder. If you copy only the <code>.xdmf</code>, ParaView cannot read the data.</div></div>
+<div class="step"><pre><code class="language-python">vtk = io.VTKFile(domain.comm, "heat_vtk.pvd", "w")
+vtk.write_function(uh, 0.0)</code></pre><div class="why"><strong>VTKFile</strong> writes one <code>.vtu</code> file per step plus a <code>.pvd</code> index that ties them together. Per step the same call with the new time. Close it at the end.</div></div>
+</div>
+<p>To open the result in ParaView: choose <em>File &gt; Open</em> and select <code>heat.bp</code> (or <code>heat.xdmf</code>, or <code>heat_vtk.pvd</code>), press <em>Apply</em> in the Properties panel, colour by <code>u</code>, and use the time slider or the play button in the toolbar. ParaView is optional. The course does not require it, and the next section shows how to look at the time series without it.</p>
+</section>
+
+<section id="animation">
+<h2>An animation without ParaView</h2>
+<p>The idea: draw the solution with pyvista off screen, grab each picture as an image array, keep the arrays in a list, and let Pillow (installed together with pyvista) save the list as an animated GIF. To keep the file small the pictures are 500x300 pixels, only every third step is used, the palette has 32 colours, and the colour range is fixed with <code>clim=[0, 1]</code>. A fixed range is important: with an automatic range the colours would change from frame to frame and the movie would be misleading.</p>
+<div class="walk">
+<div class="step"><pre><code class="language-python">grid = pyvista.UnstructuredGrid(*plot.vtk_mesh(V))
+grid.point_data["u"] = uh.x.array
+plotter = pyvista.Plotter(off_screen=True, window_size=(500, 300))</code></pre><div class="why"><code>plot.vtk_mesh(V)</code> turns mesh and dof layout into a pyvista grid. For P1 the dof values map directly to grid points. <code>off_screen=True</code> draws into memory without opening a window. After this you add the grid to the plotter with <code>add_mesh(grid, scalars="u", clim=[0.0, 1.0], ...)</code>.</div></div>
+<div class="step"><pre><code class="language-python">grid.point_data["u"] = uh.x.array
+plotter.add_text(f"t = {t:.2f}", position="upper_left", font_size=10, name="clock")
+return plotter.screenshot(return_img=True)</code></pre><div class="why">The body of a small helper that you call once per stored step: refresh the colours from the current <code>uh</code>, write the time on the picture, and return the picture as a NumPy array. <code>name="clock"</code> makes the new text replace the old one instead of stacking.</div></div>
+<div class="step"><pre><code class="language-python">images = [Image.fromarray(f).convert("P", palette=Image.ADAPTIVE, colors=32) for f in frames]
+images[0].save("heat.gif", save_all=True, append_images=images[1:], duration=100, loop=0, optimize=True)</code></pre><div class="why">After the loop: convert each array in the list <code>frames</code> to a Pillow image with a 32-colour palette, and save all of them as one GIF. <code>duration</code> is the time per frame in milliseconds, <code>loop=0</code> repeats forever.</div></div>
+</div>
+<p>The loop that fills <code>frames</code> stores a picture when <code>(n + 1) % 3 == 0</code>. For the hot wall plate (50 steps) this gives 17 frames including the initial state, and the run printed</p>
+<pre class="out">final time t = 0.50, max u = 1.0000, mean u = 0.1365
+frames collected: 17</pre>
+<p>The maximum and mean are the same as in the two-version comparison, as they must be: same problem, same method.</p>
+<figure><img src="img/ch06_heat.gif" alt="Animated GIF of the plate: heat spreads from the hot left wall into the plate between t=0 and t=0.5" loading="lazy" width="500" height="300"><figcaption>The animation from the run above (17 frames, about 120 KB).</figcaption></figure>
+<figure><img src="img/ch06_snapshots.png" alt="Three snapshots of the plate at t=0.02, 0.1 and 0.5 with colours from black to yellow, heat spreading from the left side" loading="lazy" width="1200" height="330"><figcaption>Snapshots at t = 0.02, 0.1 and 0.5 with the same colour range, made by copying <code>uh.x.array</code> at those times and drawing the three copies side by side.</figcaption></figure>
+<h3>A matplotlib alternative</h3>
+<p>A plot of \(u_h\) along a line at several times needs the values of \(u_h\) at points that are not dofs. <code>uh.eval</code> does this, but it needs for each point a cell that contains it. You find the cells with the bounding-box tree from <a href="ch02.html">Chapter 2</a>:</p>
+<pre class="frag"><code class="language-python">colliding = geometry.compute_colliding_cells(domain, cell_candidates, points)
+cells = np.array([colliding.links(i)[0] for i in range(len(points))], dtype=np.int32)  # first cell of each point</code></pre>
+<p>A point on a cell edge belongs to several cells, so the code takes the first one. Inside the loop, at the chosen times, store <code>uh.eval(points, cells).flatten()</code>, where <code>points</code> has three columns \((x, y, 0)\). Afterwards plot the stored arrays against \(x\) with <code>ax.plot</code>, one curve per time.</p>
+<aside class="note"><p>The plotter here is off screen because we want pictures, not a window. To look at one frame on your own screen, create a plotter without <code>off_screen=True</code> and call <code>plotter.show()</code>.</p></aside>
+</section>
+
+<section id="common-errors">
+<h2>Common errors</h2>
+<aside class="warn"><p><strong>Common error:</strong> the solution never changes. No error message appears. Cause: <code>u_n</code> is not updated after each solve, so every step solves the same problem from the same old data. In a real run of this mistake on a 40x20 mesh the mean of \(u_h\) was 0.05413 after step 1, still 0.05413 after step 5 and after step 10. The correct loop gave 0.05413, 0.09805 and 0.11826 at those steps. Fix: copy <code>uh</code> into <code>u_n</code> at the end of every step.</p></aside>
+<aside class="warn"><p><strong>Common error:</strong> <code>TypeError: 'Form' object is not iterable</code>. Cause: <code>create_vector</code> was called with a compiled form. In dolfinx 0.11 it takes the function space. Fix: pass <code>V</code>.</p></aside>
+<aside class="warn"><p><strong>Common error:</strong> the solution grows without bound in version 2, again without an error message. Cause: <code>b</code> was not set to zero before <code>assemble_vector</code>, which adds into it. In a real run of this mistake the largest value of \(u_h\) was 1.000 after step 1, 5.081 after step 5 and 53.758 after step 10. Fix: zero <code>b</code> at the start of every step.</p></aside>
+<aside class="warn"><p><strong>Common error:</strong> boundary data or source look frozen. Cause: <code>t.value</code> was not changed, or <code>uD.interpolate(...)</code> was not called again inside the loop. Fix: update both before assembling the vector of each step.</p></aside>
+<aside class="warn"><p><strong>Common error:</strong> the loop is very slow. Cause: a new <code>LinearProblem</code> is created in every step, or <code>solve()</code> reassembles and refactors a matrix that never changes. Fix: create the problem once before the loop, or use version 2.</p></aside>
+<aside class="warn"><p><strong>Common error:</strong> ParaView shows a variable called <code>f</code>, or cannot read the <code>.xdmf</code> file. Cause: <code>uh.name</code> was not set, or the <code>.h5</code> file is not in the same folder. Fix: set <code>uh.name = "u"</code> and keep both files together.</p></aside>
+<aside class="warn"><p><strong>Common error:</strong> mixing up Forward and Backward Euler. In Backward Euler the stiffness term and the source are at the <em>new</em> level \(n+1\) and the stiffness term sits in the matrix. If your matrix contains only the mass term and the stiffness term acts on \(u^n\), you have written Forward Euler.</p></aside>
+<aside class="legacy"><p><strong>Old FEniCS syntax you will find online:</strong> <code>from fenics import *</code>, <code>Constant(dt)</code>, <code>solve(a == L, u, bc)</code> in the loop, <code>u_n.assign(u)</code>, <code>Expression(..., t=0)</code> with <code>u_D.t = t</code>, and <code>File('heat.pvd') &lt;&lt; (u, t)</code>. In dolfinx use <code>fem.Constant</code> with <code>.value</code>, <code>u_n.x.array[:] = uh.x.array</code> and the writers above.</p></aside>
+</section>
+
+<section id="self-checks">
+<h2>Self-checks and try-its</h2>
+<details class="check"><summary>Which side of \((M+\Delta t A)\xi^{n+1} = M\xi^n + \Delta t\, b^{n+1}\) must be re-assembled in every step, and why?</summary><div><p>Only the right-hand side. The matrix depends on the mesh, the space and \(\Delta t\), none of which change. The right-hand side contains \(\xi^n\) (and \(b^{n+1}\), and boundary values if they change).</p></div></details>
+<details class="check"><summary>Why does <code>apply_lifting</code> come before <code>set_bc</code> in the per-step vector assembly?</summary><div><p>Lifting subtracts the known boundary contributions from the interior entries of \(b\). <code>set_bc</code> writes the boundary values into the boundary entries. It has to come last so that no later operation changes the entries it has just set.</p></div></details>
+<details class="check"><summary>The P1 error in the convergence table stops decreasing like \(\Delta t\). Is the time stepping wrong?</summary><div><p>No. The space error of the mesh does not depend on \(\Delta t\) and becomes the main part of the total error. The P2 run, with a smaller space error, shows rate 1.00.</p></div></details>
+<div class="try"><h3>Try it</h3>
+<ol>
+<li>On the hot wall plate replace the constant boundary value 1 on the left side by a ramp \(g(t) = \min(1, 4t)\). Which of your per-step lines has to change, and which must stay untouched? Compare the plate at \(t=0.1\) with the constant case.</li>
+<li>Try Forward Euler yourself. Run it with a small and with a large \(\Delta t\), watch what happens to the largest value of \(u_h\), and compare with your lecture notes. Which matrix do you now have to solve with, and does it still change from step to step?</li>
+<li>Add a source \(f\) that is 5 in a small disc around the middle of the plate and 0 elsewhere. Where does the heat go?</li>
+</ol>
+<details><summary>Hint</summary><div><p>For item 1 think about where boundary data enter the system: through the matrix, or only through the vector? For item 2 the change is in the forms only. Which of the two terms in the weak form is evaluated at the old time level? For item 3 a source that depends only on \(x\) can be interpolated into a <code>Function</code> once, before the loop. Storing only every 10th step in a file is a good extra: think about what condition you test on <code>n</code>.</p></div></details>
+</div>
+</section>
+
+<section id="summary">
+<h2>What you learned</h2>
+<ul>
+<li>Backward Euler turns \(M\xi' + A\xi = b\) into one linear system \((M+\Delta t A)\xi^{n+1} = M\xi^n + \Delta t\, b^{n+1}\) per step. The matrix is constant, the right-hand side changes.</li>
+<li><code>fem.Constant</code> for \(\Delta t\) and \(t\), and <code>u_n</code> as a <code>Function</code>, let the forms be compiled once.</li>
+<li>Assembling the matrix once and reusing the LU factorisation was about seven times faster than <code>LinearProblem</code> in the loop in our run, and gave the same answer to rounding.</li>
+<li>Backward Euler stayed bounded for huge \(\Delta t\) and is first order in time. The total error is time error plus space error.</li>
+<li>You can write results for ParaView or make a GIF yourself.</li>
+</ul>
+<p>This is the last chapter. Back to the <a href="index.html">index</a>.</p>
+</section>

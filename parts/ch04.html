@@ -1,0 +1,249 @@
+<h1>Errors, convergence and expected rates</h1>
+<p class="lead">After this chapter you can check a finite element code against a manufactured solution, measure the \(L^2\) error, the \(H^1\) seminorm error and the nodal error without fooling yourself, and read a convergence table. You will know what rates to expect for degree 1 and degree 2 elements, why error code needs <code>allreduce</code> when you run on several processes, and how to spot two classic traps: an exact solution that lies inside the finite element space, and a solution that is too rough for the theory.</p>
+
+<section id="why-measure">
+<h2>1. Why measure errors, and how to get a problem with a known answer</h2>
+<p>A program that prints a smooth-looking picture can still be wrong by a factor of two. You need a number that says how far \(u_h\) is from the true \(u\). For that you need a problem whose true solution you know. The standard trick is the <em>method of manufactured solutions</em>.</p>
+<ol>
+<li>Choose a function \(u_{ex}\) that you like. It does not have to model anything physical.</li>
+<li>Compute \(f=-\Delta u_{ex}\) by hand. Compute the boundary data \(g = u_{ex}|_{\partial\Omega}\).</li>
+<li>Give \(f\) and \(g\) to your code. The code now solves a problem whose exact solution is \(u_{ex}\), by construction.</li>
+</ol>
+<p>The running example of this chapter lives on the rectangle \(\Omega=(0,2)\times(0,1)\), with</p>
+\[ u_{ex}(x,y)=e^{x}\sin(\pi y). \]
+<p>Differentiate twice in each variable: \(\partial_{xx}u_{ex}=u_{ex}\) and \(\partial_{yy}u_{ex}=-\pi^2 u_{ex}\). So \(-\Delta u_{ex}=(\pi^2-1)\,e^{x}\sin(\pi y)=:f\). The Dirichlet data is \(g=u_{ex}\) on the whole boundary: it is zero on \(y=0\) and \(y=1\), and equals \(e^x\sin(\pi y)\) on \(x=0\) and \(x=2\). The data is non-zero, which is good: it exercises your boundary condition code (see <a href="ch03.html">chapter 3</a>).</p>
+
+<h3>What the theory promises</h3>
+<p>Lecture 9 shows, via Galerkin orthogonality, that \(u_h\) is the best approximation of \(u\) in \(V_h\) in the energy norm, up to the constants of the problem. Combine this with the interpolation error from Lecture 7. For continuous piecewise polynomials of degree \(k\) on a mesh of size \(h\), and a sufficiently smooth \(u\), the a priori estimates read</p>
+\[ \|\nabla(u-u_h)\|_{L^2} \le C\,h^{k}\,|u|_{H^{k+1}}, \qquad \|u-u_h\|_{L^2} \le C\,h^{k+1}\,|u|_{H^{k+1}} . \]
+<p>The \(L^2\) estimate needs one more argument (a duality argument) and a domain without re-entrant corners. We prove neither here. We use them as predictions to test against:</p>
+<table>
+<thead><tr><th>Element</th><th>\(L^2\) rate</th><th>\(H^1\) seminorm rate</th></tr></thead>
+<tbody>
+<tr><td>P1 (degree 1)</td><td>2</td><td>1</td></tr>
+<tr><td>P2 (degree 2)</td><td>3</td><td>2</td></tr>
+</tbody>
+</table>
+<p>"Rate \(p\)" means \(e\approx C h^{p}\): halving \(h\) divides the error by \(2^{p}\).</p>
+<p>The manufactured solution in UFL is two lines. <code>SpatialCoordinate</code> gives symbols that UFL turns into the physical coordinates inside every integral.</p>
+<pre class="frag"><code class="language-python">x = ufl.SpatialCoordinate(domain)
+u_ex = ufl.exp(x[0]) * ufl.sin(ufl.pi * x[1])</code></pre>
+<p>Note <code>ufl.exp</code> and <code>ufl.sin</code>: they build a symbolic expression. This matters in <a href="#common-errors">section 6</a>. The load is \((\pi^2-1)\) times this same expression. You write that line yourself, and it is the place where a sign slip makes the whole study fail.</p>
+</section>
+
+<section id="norms">
+<h2>2. Three ways to measure an error, and when each is right</h2>
+<p>Let \(e=u_h-u_{ex}\). We want \(\|e\|_{L^2}=\big(\int_\Omega e^2\,dx\big)^{1/2}\) and \(|e|_{H^1}=\big(\int_\Omega |\nabla e|^2\,dx\big)^{1/2}\). The difficulty: \(u_h\) lives in \(V_h\), but \(u_{ex}\) does not. There are three practical routes.</p>
+
+<h3>(a) The maximum error at the nodes, against the interpolant</h3>
+<p>Interpolate \(u_{ex}\) into the same space \(V\) as \(u_h\). The result \(I_hu_{ex}\) is a <code>Function</code> with one number per degree of freedom. Now \(u_h\) and the interpolant have arrays of the same length and you can subtract them.</p>
+<div class="walk">
+<div class="step"><pre><code class="language-python">uI = fem.Function(V)
+uI.interpolate(exact_np)</code></pre><div class="why">Make an empty function in \(V\) and fill it by evaluating a Python function at every dof position. Here <code>exact_np</code> is your own Python function. It takes an array of points of shape <code>(3, n)</code> and returns the \(n\) values \(e^x\sin(\pi y)\), written with <em>NumPy</em> functions (<code>np.exp</code>, <code>np.sin</code>). The dof values of \(I_hu_{ex}\) equal \(u_{ex}\) at the dof positions.</div></div>
+<div class="step"><div class="why"><strong>The max nodal error, in words.</strong> Both functions live in the same space \(V\), so their dof values sit in arrays of the same length: <code>uh.x.array</code> and <code>uI.x.array</code>. Subtract them, take absolute values, take the largest entry (NumPy has a function for each step). Under MPI each process only sees its own part of the arrays, so combine the local maxima with <code>domain.comm.allreduce(..., op=MPI.MAX)</code> (explained below). Writing this line is up to you.</div></div>
+</div>
+<p>Careful. This number only compares the two functions <em>at the dofs</em>. Between the nodes it says nothing, so it can be much smaller than the true error. In our study it is far smaller than the true \(L^2\) error and it converges faster (observed rates 1.9 to 2.0 for P1 and 3.6 to 4.0 for P2, see section 3). It is cheap and good as a quick check. It does not prove that the \(L^2\) error behaves.</p>
+
+<h3>(b) \(L^2\) and \(H^1\) with the exact solution written in UFL</h3>
+<p>Instead of comparing arrays, integrate. UFL lets you subtract an expression from a <code>Function</code>, and the integral is evaluated by quadrature on every cell with the exact formula. This measures the error everywhere, not only at nodes.</p>
+<div class="walk">
+<div class="step"><pre><code class="language-python">e2 = fem.form((uh - u_ex)**2 * ufl.dx)</code></pre><div class="why"><code>(uh - u_ex)**2 * ufl.dx</code> is a symbolic integral \(\int_\Omega (u_h-u_{ex})^2\,dx\). <code>fem.form</code> compiles it to C code. Without <code>fem.form</code> the next step fails (<a href="#common-errors">section 6</a>). There is no square root yet: this is the <em>squared</em> norm.</div></div>
+<div class="step"><pre><code class="language-python">local_val = fem.assemble_scalar(form)</code></pre><div class="why"><code>assemble_scalar</code> evaluates a compiled integral and returns one number (here <code>form</code> stands for your compiled form). On several processes each process owns a piece of the mesh and returns only the integral over <em>its own</em> cells.</div></div>
+<div class="step"><pre><code class="language-python">total = domain.comm.allreduce(local_val, op=MPI.SUM)</code></pre><div class="why"><code>allreduce</code> combines the numbers of all processes and hands the result to all of them. For an integral of a square the right combination is a sum, <code>MPI.SUM</code>. After it you take the square root <em>once</em> with <code>np.sqrt</code>, at the very end. Taking roots before summing is wrong, since \(\sqrt a+\sqrt b\ne\sqrt{a+b}\).</div></div>
+</div>
+<p>The \(H^1\) seminorm uses a different integrand: the inner product of the gradient with itself.</p>
+<pre class="frag"><code class="language-python">fem.form(ufl.inner(ufl.grad(eW), ufl.grad(eW)) * ufl.dx)</code></pre>
+<p>Here <code>eW</code> is the error as a <code>Function</code> from route (c). With route (b) you would put <code>uh - u_ex</code> inside <code>grad</code>. It is called a <em>seminorm</em> because \(|e|_{H^1}=0\) only tells you that \(e\) is constant.</p>
+
+<h3>(c) Interpolate into a space of higher degree, then integrate</h3>
+<p>Route (b) needs \(u_{ex}\) written in UFL, and UFL estimates the quadrature degree for functions like <code>exp</code> and <code>sin</code>. Route (c) removes that. Make a space \(W\) of degree \(k+2\) on the same mesh. Put the exact solution into \(W\) by interpolation. Put \(u_h\) into \(W\) too. Subtract.</p>
+<div class="walk">
+<div class="step"><pre><code class="language-python">W = fem.functionspace(domain, ("Lagrange", degree + 2))</code></pre><div class="why">A richer space on the same mesh. Its functions represent \(u_{ex}\) much better than those of \(V\).</div></div>
+<div class="step"><pre><code class="language-python">uW = fem.Function(W)
+uW.interpolate(exact_np)</code></pre><div class="why">The exact solution as a piecewise polynomial of degree \(k+2\). Its own interpolation error is of higher order, so it is small next to the error of \(u_h\).</div></div>
+<div class="step"><pre><code class="language-python">uhW = fem.Function(W)
+uhW.interpolate(uh)</code></pre><div class="why">The degree \(k\) Lagrange space on a mesh is contained in the degree \(k+2\) one on the same mesh (the spaces are <em>nested</em>). So interpolating \(u_h\) into \(W\) loses nothing: \(u_h\) is reproduced exactly.</div></div>
+<div class="step"><pre><code class="language-python">eW = fem.Function(W)
+eW.x.array[:] = uhW.x.array - uW.x.array</code></pre><div class="why">The error as a genuine <code>Function</code>. You can integrate it, take its gradient, and plot it. Then use <code>fem.form</code>, <code>assemble_scalar</code>, <code>allreduce</code> and <code>np.sqrt</code> as in route (b), once for \(e^2\) and once for \(|\nabla e|^2\).</div></div>
+</div>
+<p>The glue (forms, assembly, sums over processes, roots, printing) is not written out here. You know every piece of it. In our runs route (c) and route (b) agree to about four digits.</p>
+
+<h3>Why not integrate against the interpolant in the same space \(V\)?</h3>
+<p>Then you compare \(u_h\) to \(I_hu_{ex}\), not to \(u_{ex}\). Both are piecewise polynomials of the same kind, and the part of the error that even the interpolant makes is hidden. We computed all measures at \(N=8\) (the mesh has \(2N\times N\) rectangles, each cut into two triangles):</p>
+<pre class="out">P1: (c) degree k+2 4.73289e-02 | (b) UFL 4.73334e-02 | same-V interpolant 6.18910e-03 | max nodal 9.87208e-03
+P2: (c) degree k+2 1.40874e-03 | (b) UFL 1.40877e-03 | same-V interpolant 6.07793e-05 | max nodal 1.55670e-04</pre>
+<p>The same-space number is 7 times too small for P1 and 23 times too small for P2. For P2 the ratio gets worse with every refinement (0.077, 0.043, 0.022, 0.011, 0.006 for \(N=4,\dots,64\)). A study with this measure would report a rate near 4 instead of 3. Use route (b) or (c).</p>
+
+<h3>Why <code>allreduce</code> is needed: a real run on two processes</h3>
+<p>On a mesh of \(8\times4\) rectangles for \(\Omega\), we integrated \(u_{ex}^2\). The same script was run on one process and on two (<code>mpirun -n 2</code>). It prints the local value and the value after <code>allreduce</code>:</p>
+<pre class="cmd"><code>python run_integral.py
+mpirun -n 2 python run_integral.py</code></pre>
+<pre class="out">rank 0 of 1: local 13.3995, after allreduce SUM 13.3995
+rank 0 of 2: local 1.6931, after allreduce SUM 13.3995
+rank 1 of 2: local 11.7064, after allreduce SUM 13.3995</pre>
+<p>Without <code>allreduce</code> each process would print its own piece (1.6931 or 11.7064). They add up to 13.3995, which is the true number. The same with the maximum: if rank 0 has local maximum 0.5 and rank 1 has 1.0, <code>MPI.MAX</code> returns 1.0 on both. Using <code>MPI.SUM</code> for a maximum would add the pieces, which is wrong, and using <code>MPI.MAX</code> for a sum of squares would drop most of the integral.</p>
+<aside class="note"><p>On one process <code>allreduce</code> does nothing, so a program without it appears to work. The bug shows up only when somebody runs it in parallel. Put it in from the start.</p></aside>
+<aside class="legacy"><p><strong>Old FEniCS syntax you will find online:</strong> legacy FEniCS had a ready-made <code>errornorm(u_ex, uh, "L2")</code> that did the interpolation and the parallel sum for you. In DOLFINx there is no such function in the core library. You build the norm from the pieces above, so you can see exactly what is measured.</p></aside>
+</section>
+
+<section id="convergence-loop">
+<h2>3. A convergence study</h2>
+<p>One error number tells you little. A <em>sequence</em> of errors on finer and finer meshes tells you the rate. The plan is a function that takes the number of cells and the degree and returns \(h\) and the errors, called in a loop. We do not give the function; its shape is as follows.</p>
+<ol>
+<li>Input: <code>N</code>, the degree, the cell type. Build the \(2N\times N\) mesh, so \(h=1/N\) (every rectangle has legs of length \(1/N\)).</li>
+<li>Set up and solve the problem as in <a href="ch01.html">chapter 1</a>, with the Dirichlet data interpolated from \(u_{ex}\).</li>
+<li>Compute \(L^2\), \(H^1\) and max error with the routes of section 2.</li>
+<li>Return \(h\), the errors, the number of dofs and the time.</li>
+</ol>
+<p>Loop over \(N=4,8,16,32,64\). The observed <em>rate</em> between two consecutive meshes follows from \(e_i\approx Ch_i^p\). Divide two such lines and take logarithms: \(\log(e_{i-1}/e_i)=p\log(h_{i-1}/h_i)\). In code, one line (the lists hold the errors and mesh sizes):</p>
+<pre class="frag"><code class="language-python">np.log(es[i - 1] / es[i]) / np.log(hs[i - 1] / hs[i])</code></pre>
+<p>Our run, triangles, degree 1 and 2. "time" is wall-clock seconds for mesh, setup, solve and the first call of the JIT compiler included, so the first P2 row is slow only because the compiler runs once. The max nodal column is route (a). \(L^2\) and \(H^1\) use route (c).</p>
+<pre class="out">--- P1 on triangles, RE-A ---
+  N   dofs  time[s]         L2  rate         H1  rate        max  rate
+  4     45    0.010  1.882e-01   nan  3.060e+00   nan  3.618e-02   nan
+  8    153    0.005  4.733e-02  1.99  1.546e+00  0.99  9.872e-03  1.87
+ 16    561    0.009  1.185e-02  2.00  7.749e-01  1.00  2.479e-03  1.99
+ 32   2145    0.014  2.964e-03  2.00  3.877e-01  1.00  6.239e-04  1.99
+ 64   8385    0.052  7.410e-04  2.00  1.939e-01  1.00  1.561e-04  2.00
+--- P2 on triangles, RE-A ---
+  N   dofs  time[s]         L2  rate         H1  rate        max  rate
+  4    153    0.633  1.123e-02   nan  3.148e-01   nan  1.874e-03   nan
+  8    561    0.007  1.409e-03  2.99  7.930e-02  1.99  1.557e-04  3.59
+ 16   2145    0.011  1.763e-04  3.00  1.986e-02  2.00  1.074e-05  3.86
+ 32   8385    0.047  2.204e-05  3.00  4.969e-03  2.00  6.979e-07  3.94
+ 64  33153    0.210  2.755e-06  3.00  1.242e-03  2.00  4.436e-08  3.98</pre>
+<p>The rates match the table of section 1: \(L^2\) rate 2 and \(H^1\) rate 1 for P1, 3 and 2 for P2. The max nodal error has rates near 2 for P1 and 4 for P2, <em>not</em> equal to the \(L^2\) rates for P2. The nodal error is not a trustworthy stand-in for the \(L^2\) error. This is called superconvergence at the nodes. It depends on the problem, and you cannot count on it.</p>
+
+<h3>The picture: log-log plot</h3>
+<p>If \(e\approx Ch^p\), then \(\log e=\log C+p\log h\): a straight line of slope \(p\) in a log-log plot. Draw reference lines of slope 1, 2, 3 next to your data and compare slopes by eye.</p>
+<figure><img src="img/ch04_convergence.png" alt="Two log-log panels, P1 and P2 on triangles, with error versus h for the L2 error, the H1 seminorm error and the max nodal error, plus dotted reference lines of slope 1, 2 and 3." loading="lazy" width="720" height="320"><figcaption>Errors against \(h\). The reference lines are anchored at the finest mesh and only their slope matters. P1: L2 parallels slope 2, H1 parallels slope 1. P2: L2 parallels slope 3, H1 slope 2.</figcaption></figure>
+
+<h3>The error itself</h3>
+<p>A colour map of the pointwise error helps when a rate looks wrong: you see where the error lives. This is \(u_h-u_{ex}\) for P1 at \(N=16\), measured in the degree 3 space \(W\), warped by its own value.</p>
+<figure><img src="img/ch04_error_map.png" alt="Warped surface plot of the P1 error on the rectangle at N=16, with a colour bar from -0.0304 to 0.0153; the error oscillates from cell to cell." loading="lazy" width="800" height="500"><figcaption>Pointwise error \(u_h-u_{ex}\), P1, \(N=16\). Min \(-0.0304\), max \(0.0153\). The error has a ripple of the size of one cell, so the error is not concentrated in one spot.</figcaption></figure>
+
+<h3>Triangles versus quadrilaterals</h3>
+<p>Switch the cell type to quadrilaterals and nothing else (the space is then Q1 or Q2, with bilinear or biquadratic functions). At \(N=16\) we measured:</p>
+<pre class="out">Q1 N=16: dofs 561, cells 512, L2 1.30e-02, H1 6.55e-01
+Q2 N=16: dofs 2145, cells 512, L2 1.59e-04, H1 1.65e-02</pre>
+<p>The rates over \(N=4,\dots,32\) are the same: \(L^2\) 2 and \(H^1\) 1 for Q1, 3 and 2 for Q2. The triangle P1 error at \(N=16\) was 1.19e-2, so on this problem the two cell types are about equally accurate for the same \(h\) and the same number of dofs.</p>
+
+<h3>Rates versus cost</h3>
+<p>Which is better, a finer mesh or a higher degree? Compare runs with the same number of dofs:</p>
+<pre class="out">P1 N=16: dofs 561, L2 1.19e-02, H1 7.75e-01, time 0.009 s
+P2 N=8: dofs 561, L2 1.41e-03, H1 7.93e-02, time 0.007 s</pre>
+<p>The same 561 dofs. P2 on the coarse mesh has an \(L^2\) error about 8 times smaller and an \(H^1\) error about 10 times smaller. For a smooth solution, a higher degree pays off. The reason is the rate: more dofs buy you accuracy at rate \(\mathrm{dofs}^{-(k+1)/2}\) in \(L^2\) (for two space dimensions, \(h^2\sim 1/\mathrm{dofs}\)). This is not true for every solution; see section 5.</p>
+</section>
+
+<section id="trap">
+<h2>4. The trap: the exact solution lies inside \(V_h\)</h2>
+<p>Many first examples use a polynomial exact solution because the algebra is easy. Take, on the unit square,</p>
+\[ u_{ex}=1+x^2+xy-2y^2,\qquad f=-\Delta u_{ex}=-(2-4)=2. \]
+<pre class="frag"><code class="language-python">u_ex = 1 + x[0]**2 + x[0] * x[1] - 2 * x[1]**2</code></pre>
+<p>This \(u_{ex}\) is a polynomial of degree 2. The load is the constant 2 (the fragment below shows the load as a <code>Constant</code>).</p>
+<pre class="frag"><code class="language-python">L = fem.Constant(domain, 2.0) * v * ufl.dx</code></pre>
+<p>With P2 elements \(u_{ex}\in V_h\). The Galerkin solution is the function in \(V_h\) that satisfies the discrete equations. \(u_{ex}\) is in \(V_h\) and satisfies them, since it solves the PDE. By uniqueness \(u_h=u_{ex}\), up to rounding. Our run (error measured by route (c)):</p>
+<pre class="out">P1: N=4: 1.14e-02  N=8: 2.85e-03  N=16: 7.13e-04  N=32: 1.78e-04
+   rates: [2. 2. 2.]
+P2: N=4: 1.41e-15  N=8: 7.32e-15  N=16: 2.88e-14  N=32: 1.14e-13
+   rates: [-2.38 -1.97 -1.98]</pre>
+<p>P2 gives errors of size \(10^{-15}\) to \(10^{-13}\) at every \(h\). The "rates" are meaningless: they are rounding noise, and the error even <em>grows</em> as the mesh is refined (the matrix gets worse conditioned, so rounding errors in the solve grow roughly like \(h^{-2}\)). The code is right, yet the study shows nothing about convergence. With P1, the same \(u_{ex}\) lies outside \(V_h\) and the rates are the normal ones, 2.0.</p>
+<aside class="warn"><p><strong>Common error:</strong> "The error is 1e-15 on every mesh, so my code is perfect." What it proves is that the code can reproduce this particular function. It tells you nothing about the rate, and a wrong quadrature degree or a wrong coefficient of a higher-order term could hide behind it.</p></aside>
+<h3>How to choose \(u_{ex}\)</h3>
+<ul>
+<li>Choose \(u_{ex}\) <em>outside</em> \(V_h\) for every degree you want to test: non-polynomial (<code>exp</code>, <code>sin</code>, <code>cos</code>), as in our running example.</li>
+<li>Do not choose a constant or very simple \(f\). A constant load is integrated exactly by any quadrature and hides errors in how you treat \(f\).</li>
+<li>Make \(u_{ex}\) smooth enough for the theory (section 5 shows what happens if not), and with non-zero boundary data so the boundary code is exercised.</li>
+<li>Be aware of superconvergence: nodal values can converge faster than the whole function (section 3). Prefer \(L^2\) and \(H^1\).</li>
+</ul>
+</section>
+
+<section id="reduced-rates">
+<h2>5. Rates that do not match the theory: the re-entrant corner</h2>
+<p>The estimates of section 1 assumed that \(u\) is smooth. Take the L-shaped domain \((-1,1)^2\) minus the quadrant \(\{x>0,\,y<0\}\). The corner at the origin has interior angle \(3\pi/2\). In polar coordinates \((r,\theta)\) with \(\theta\in[0,3\pi/2]\) the function</p>
+\[ u_{ex}=r^{2/3}\sin\!\big(\tfrac{2\theta}{3}\big) \]
+<p>is harmonic (\(\Delta u_{ex}=0\), so \(f=0\)) and vanishes on the two edges that meet at the corner. It is a typical <em>corner singularity</em>: its gradient behaves like \(r^{-1/3}\), which blows up at the origin. So \(u_{ex}\in H^{1}\) but not in \(H^{2}\), and the proof of the estimates of section 1 breaks down at the corner. Qualitatively: the error piles up near the corner and the mesh cannot resolve it. The \(H^1\) rate is capped at \(2/3\), whatever the degree. Here are the real numbers with Dirichlet data \(u_{ex}\) on the whole boundary (96 cells at \(N=4\)):</p>
+<pre class="out">--- L-shape P1 ---
+N= 4 cells    96 dofs     65  L2 1.615e-02 rate nan   H1 1.975e-01 rate nan
+N= 8 cells   384 dofs    225  L2 6.660e-03 rate 1.28   H1 1.269e-01 rate 0.64
+N=16 cells  1536 dofs    833  L2 2.722e-03 rate 1.29   H1 8.096e-02 rate 0.65
+N=32 cells  6144 dofs   3201  L2 1.105e-03 rate 1.30   H1 5.143e-02 rate 0.65
+N=64 cells 24576 dofs  12545  L2 4.456e-04 rate 1.31   H1 3.257e-02 rate 0.66
+--- L-shape P2 ---
+N= 4 cells    96 dofs    225  L2 3.860e-03 rate nan   H1 8.865e-02 rate nan
+N= 8 cells   384 dofs    833  L2 1.443e-03 rate 1.42   H1 5.583e-02 rate 0.67
+N=16 cells  1536 dofs   3201  L2 5.499e-04 rate 1.39   H1 3.516e-02 rate 0.67
+N=32 cells  6144 dofs  12545  L2 2.124e-04 rate 1.37   H1 2.215e-02 rate 0.67
+N=64 cells 24576 dofs  49665  L2 8.279e-05 rate 1.36   H1 1.395e-02 rate 0.67</pre>
+<p>The \(H^1\) rate is about \(0.65\) to \(0.67\) for both degrees, close to \(2/3\). The \(L^2\) rate is about 1.3 to 1.4, roughly twice that (\(4/3\)). P2 is better by a constant factor in the error, but its <em>rate</em> is no better. A higher degree does not help against a singularity. What does help is local refinement near the corner: this is the topic of the a posteriori estimates and adaptive refinement in Lecture 9, which we do not cover here.</p>
+<figure><img src="img/ch04_lshape_rates.png" alt="Two log-log panels for the L-shaped domain, P1 and P2, with L2 and H1 seminorm errors against h and dotted reference lines of slope 0.67 and 1.33; the H1 curve is parallel to the slope 0.67 line and the L2 curve to the slope 1.33 line." loading="lazy" width="720" height="320"><figcaption>L-shape convergence. The \(H^1\) error follows slope \(2/3\) for both degrees.</figcaption></figure>
+<figure><img src="img/ch04_lshape_solution.png" alt="Warped surface of the P1 solution on the L-shaped domain at N=16, with mesh edges drawn and a colour bar." loading="lazy" width="700" height="500"><figcaption>The P1 solution on the L-shape, \(N=16\), warped by its value.</figcaption></figure>
+
+<h3>Building the mesh and the exact solution</h3>
+<p>The mesh is a square mesh from which the cells of the missing quadrant are removed. The cells to keep are chosen by their midpoints (<code>mid</code> is an array of shape <code>(cells, 3)</code>). Chapter 5 explains meshes and submeshes in detail. The selection is one line:</p>
+<pre class="frag"><code class="language-python">keep = np.flatnonzero(~((mid[:, 0] > 0) & (mid[:, 1] < 0))).astype(np.int32)</code></pre>
+<p>For the angle, <code>np.arctan2(y, x)</code> returns values in \((-\pi,\pi]\), but we need \([0,3\pi/2]\), so negative angles get \(2\pi\) added.</p>
+
+<h3>The bug: a missing tolerance in the angle</h3>
+<p>The boundary points on the positive \(x\)-axis (\(y=0\) in exact arithmetic) are stored with tiny noise such as \(y=-10^{-17}\). The naive test sends such a point to an angle near \(2\pi\) and gives it the wrong boundary value:</p>
+<pre class="frag"><code class="language-python">th = np.where(th < 0, th + 2 * np.pi, th)</code></pre>
+<p>The correct version uses a tolerance that is large compared with the noise and small compared with the mesh:</p>
+<pre class="frag"><code class="language-python">th = np.where(th < -1e-9, th + 2 * np.pi, th)</code></pre>
+<p>With the naive test the \(P1\) errors are, for \(N=4\dots 64\):</p>
+<pre class="out">N= 4: L2 2.035e-01  H1 2.071e+00
+N= 8: L2 2.070e-01  H1 2.952e+00
+N=16: L2 2.102e-01  H1 4.211e+00
+N=32: L2 2.122e-01  H1 5.989e+00
+N=64: L2 2.133e-01  H1 8.499e+00</pre>
+<p>The \(L^2\) error stays near 0.21 and the \(H^1\) error <em>grows</em>. The solver is fine. It solves the problem with wrong data on one edge, and the mismatch creates a jump that the mesh sees more sharply every time. Whenever an error does not decrease, check the boundary data first. Use <code>np.isclose</code> or a tolerance, never <code>==</code> on coordinates (compare <a href="ch03.html">chapter 3</a>).</p>
+</section>
+
+<section id="common-errors">
+<h2>6. Common errors in this chapter</h2>
+<aside class="warn"><p><strong>Common error:</strong> <code>TypeError: loop of ufunc does not support argument 0 of type Indexed which has no callable exp method</code></p>
+<p>Cause: <code>x[0]</code> from <code>SpatialCoordinate</code> is a UFL expression, not an array. NumPy does not know how to apply <code>np.exp</code> to it. This is the line that caused it in our test:</p>
+<pre class="frag"><code class="language-python">u_bad = np.exp(x[0]) * np.sin(np.pi * x[1])</code></pre>
+<p>Fix: use <code>ufl.exp</code>, <code>ufl.sin</code>, <code>ufl.pi</code> in anything that goes into a form. Use NumPy functions only in Python functions that you hand to <code>interpolate</code>.</p></aside>
+<aside class="warn"><p><strong>Common error:</strong> <code>AttributeError: 'Form' object has no attribute '_cpp_object'</code></p>
+<p>Cause: you gave a raw UFL form to <code>assemble_scalar</code>. It needs the compiled form from <code>fem.form(...)</code>. We got this message with</p>
+<pre class="frag"><code class="language-python">fem.assemble_scalar((uh - x[0] * x[1])**2 * ufl.dx)</code></pre>
+<p>Fix: wrap the integral in <code>fem.form(...)</code> first (section 2).</p></aside>
+<aside class="warn"><p><strong>Common error:</strong> <code>ValueError: The truth value of an array with more than one element is ambiguous. Use a.any() or a.all()</code></p>
+<p>Cause: <code>interpolate</code> was given a UFL expression instead of a Python function of the point array. We triggered it with</p>
+<pre class="frag"><code class="language-python">uh.interpolate(ufl.exp(x[0]))</code></pre>
+<p>Fix: pass a function such as <code>exact_np</code> that works with NumPy on a <code>(3, n)</code> array. (To interpolate a UFL expression you would first wrap it in <code>fem.Expression</code>; see <a href="ch02.html">chapter 2</a>.)</p></aside>
+<p>Errors that do not raise anything but give wrong numbers:</p>
+<ul>
+<li><strong>You forgot the square root.</strong> The "rate" of the squared error is twice the rate it should be (4 instead of 2 for P1 in \(L^2\)). A quick check is that the \(L^2\) rate is an integer you can predict.</li>
+<li><strong>The error does not decrease.</strong> Look for a wrong sign in \(f\) (remember \(f=-\Delta u_{ex}\), here \(f=(\pi^2-1)u_{ex}\), positive), wrong boundary data, or a tolerance bug as in section 5.</li>
+<li><strong>You compare \(u_h\) with \(u_h\).</strong> For example, interpolating \(u_h\) into a space and then subtracting the same object. In our test, <code>assemble_scalar</code> of <code>(uh - uh)**2*dx</code> printed exactly <code>0.0</code>. An error of exactly zero is a warning sign: no real error is zero.</li>
+<li><strong>Each process prints a different error.</strong> You forgot <code>allreduce</code>.</li>
+<li><strong>Rates are noise near \(10^{-14}\).</strong> The exact solution is in \(V_h\) (section 4).</li>
+</ul>
+</section>
+
+<section id="practice">
+<h2>7. Check yourself</h2>
+<details class="check"><summary>You measure \(\|u_h - I_hu_{ex}\|_{L^2}\) with both functions in \(V\) and for P2 you observe a rate of about 4. Why is that not a contradiction of the theory (rate 3)?</summary><div><p>It is not the error \(\|u-u_h\|\). It is the distance between two functions in the same space, which converges faster than the true error because the part of the error that is common to both is invisible. The true \(L^2\) rate for P2 is 3.</p></div></details>
+<details class="check"><summary>Suppose that on two processes a program prints an \(L^2\) error of 0.0041 on rank 0 and 0.0036 on rank 1 (made-up numbers). Which one is correct?</summary><div><p>Neither. Each is the square root of the integral over the cells of one process. The squares must be summed first and the root taken once. Mathematically, \(\sqrt{a}+\sqrt{b}\ne\sqrt{a+b}\) (here the true value is \(\sqrt{0.0041^2+0.0036^2}\approx0.0055\)).</p></div></details>
+<details class="check"><summary>You halve \(h\) and the \(H^1\) error of a P2 solution drops only by a factor of 1.6 instead of 4. List two possible reasons.</summary><div><p>(i) The exact solution is not smooth enough (for example a corner singularity), so the rate is capped below 2. (ii) The data or the boundary condition is wrong, so the error is dominated by a mistake that does not shrink. Looking at the colour map of the error separates the cases: a singularity gives a spike at one place, a boundary bug gives error along an edge.</p></div></details>
+
+<div class="try"><h3>Try it</h3>
+<ol>
+<li>Before you run anything, predict the \(L^2\) and \(H^1\) rates of P1 on quadrilaterals for the running example. Then run the loop with quadrilateral cells and compare. Also compare the number of dofs at the same \(N\) with the triangle mesh.</li>
+<li>Change \(u_{ex}\) to a function with a steep layer (for example \(\tanh\) of a large multiple of \(x-1\)). Recompute \(f\) by hand. Plot the errors on a log-log scale for \(N=4\) up to \(N=64\) and say at which \(N\) the asymptotic rates start.</li>
+<li>Compute the \(H^1\) rate on the L-shape with P3. Predict the answer first.</li>
+</ol>
+<details><summary>Hint</summary><div><p>1. For quadrilaterals, only the cell type argument of the mesh generator and nothing in the weak form changes. 2. The load comes from differentiating the exact solution twice. With a steep layer, the first meshes cannot see the layer at all, and the rates look wrong until \(h\) is smaller than the width of the layer. This is called pre-asymptotic behaviour. 3. Think about which one of the two quantities, the degree or the smoothness of \(u\), limits the rate.</p></div></details></div>
+
+<h3>What you learned</h3>
+<ul>
+<li>Manufactured solutions: choose \(u_{ex}\), compute \(f=-\Delta u_{ex}\) and the boundary data.</li>
+<li>Expected rates on smooth problems: \(L^2\) \(k+1\), \(H^1\) \(k\).</li>
+<li>The correct ways to measure the error: integrate against the exact solution in UFL, or interpolate into a degree \(k+2\) space. Never against the interpolant in the same space.</li>
+<li>Sum over processes with <code>allreduce(op=MPI.SUM)</code>, then take the square root once. Use <code>MPI.MAX</code> for a maximum.</li>
+<li>Rates are computed as \(\log(e_{i-1}/e_i)/\log(h_{i-1}/h_i)\) and checked on a log-log plot.</li>
+<li>Two traps: a polynomial \(u_{ex}\) inside \(V_h\) gives noise, and a re-entrant corner caps the rate (here \(H^1\) at \(2/3\)).</li>
+</ul>
+<p>Next: <a href="ch05.html">chapter 5, meshes: built-in, hand-made, files and refinement</a>.</p>
+</section>

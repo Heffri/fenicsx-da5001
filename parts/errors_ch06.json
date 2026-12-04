@@ -1,0 +1,38 @@
+[
+ {
+  "error": "No error message: the solution does not change from step to step (mean value identical at step 1, 5 and 10)",
+  "cause": "u_n is not updated after each solve, so every step solves the same problem from the same old data.",
+  "fix": "Copy uh into u_n (u_n.x.array[:] = uh.x.array) at the end of every time step.",
+  "section": "ch06.html#common-errors"
+ },
+ {
+  "error": "TypeError: 'Form' object is not iterable",
+  "cause": "create_vector was called with a compiled form. In dolfinx 0.11 dolfinx.fem.petsc.create_vector takes a FunctionSpace.",
+  "fix": "Pass the function space V instead of the form.",
+  "section": "ch06.html#version-2"
+ },
+ {
+  "error": "No error message: solution grows without bound in the assemble-once loop (max u 1.0, 5.1, 53.8 at steps 1, 5, 10)",
+  "cause": "The PETSc vector b was not set to zero before assemble_vector, which adds into it, so old right-hand sides pile up.",
+  "fix": "At the start of each step: with b.localForm() as b_local: b_local.set(0.0).",
+  "section": "ch06.html#version-2"
+ },
+ {
+  "error": "No error message: boundary data or source term look frozen in time",
+  "cause": "t.value was not changed, or uD.interpolate(...) was not called again, inside the time loop.",
+  "fix": "Set t.value to the new time and call uD.interpolate(...) before assembling the right-hand side in every step.",
+  "section": "ch06.html#time-dependent-data"
+ },
+ {
+  "error": "Time loop is very slow",
+  "cause": "A new LinearProblem is created in every step, or solve() reassembles and refactors a matrix that never changes.",
+  "fix": "Create LinearProblem once before the loop, or assemble the matrix once and reuse a PETSc KSP with preonly and lu.",
+  "section": "ch06.html#version-1"
+ },
+ {
+  "error": "ParaView shows a variable named f, or cannot read heat.xdmf",
+  "cause": "uh.name was not set (default is 'f'), or heat.h5 is not in the same folder as heat.xdmf.",
+  "fix": "Set uh.name = \"u\" before writing and keep the .xdmf and .h5 files together.",
+  "section": "ch06.html#paraview-output"
+ }
+]

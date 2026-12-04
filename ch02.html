@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chapter 2: Function spaces, degrees of freedom and looking at your solution | FEniCSx for DA5001</title>
+<meta name="description" content="By the end of this chapter you can say what the object V contains, count its degrees of freedom by formula and check the count in code, explain why uh.x.array is the coefficient vector \(\xi\) of \(u_">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<link rel="stylesheet" href="assets/site.css">
+<script>try{var t=localStorage.getItem("fenicsx-site-theme");if(t)document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<header class="site-head"><div class="inner">
+<a class="brand" href="index.html">FEniCSx for DA5001</a>
+<nav aria-label="Main"><a href="index.html">Home</a><a href="setup/">Setup</a><a href="index.html#chapters" aria-current="page">Chapters</a><a href="errors.html">Common errors</a></nav>
+<button class="theme-toggle" type="button" aria-label="Switch between light and dark theme">Light / dark</button>
+</div></header>
+<main class="band"><div class="wrap">
+<span class="chapter-label">Chapter 2</span>
+<h1>Function spaces, degrees of freedom and looking at your solution</h1>
+<p class="lead">By the end of this chapter you can say what the object <code>V</code> contains, count its degrees of freedom by formula and check the count in code, explain why <code>uh.x.array</code> is the coefficient vector \(\xi\) of \(u_h=\sum_j \xi_j\varphi_j\), create and interpolate Functions, evaluate a Function at a point, compute a cellwise gradient, and draw a Function with PyVista or matplotlib. No PDE is solved here. We only build and inspect objects, because most FEniCSx errors come from not knowing what these objects are.</p>
+<nav class="toc" aria-label="On this page"><b>On this page</b><ol><li><a href="#mesh-anatomy">1. Mesh anatomy</a></li><li><a href="#lagrange-dofs">2. Lagrange elements, degrees of freedom and what <code>uh.x.array</code> is</a></li><li><a href="#cell-types">3. Triangles versus quadrilaterals</a></li><li><a href="#creating-functions">4. Creating and filling Functions</a></li><li><a href="#interpolation-error">5. Interpolation is not exact</a></li><li><a href="#evaluating">6. Evaluating a Function at a point</a></li><li><a href="#derived-quantities">7. Derived quantities: the gradient</a></li><li><a href="#plotting">8. Looking at your solution</a></li><li><a href="#mpi-preview">9. Preview: several processes and ghost dofs</a></li><li><a href="#selfcheck">10. Self-checks and exercises</a></li><li><a href="#summary">What you learned</a></li></ol></nav>
+
+
+<section id="mesh-anatomy">
+<h2>1. Mesh anatomy</h2>
+<p>A <span class="term">mesh</span> (<code>domain</code> in the course scripts) is a list of small shapes that tile \(\Omega\). In 2D the shapes are triangles or quadrilaterals. FEniCSx calls the pieces <em>entities</em> and numbers them by dimension. The <span class="term">topological dimension</span> <code>domain.topology.dim</code> is the dimension of the cells: 2 here. Vertices have dimension 0, edges dimension 1, cells dimension 2. In 2D the <span class="term">facets</span> (the entities of dimension \(\text{tdim}-1\)) are the edges. In 3D they are the faces.</p>
+<p>FEniCSx only builds the entities you ask for. To count edges, you must first ask the mesh to create them, then read the size of the index map of that dimension. An <em>index map</em> is the object that knows how many entities of one kind exist and which belong to which MPI process.</p>
+<div class="walk">
+<div class="step"><pre><code class="language-python">domain.topology.create_entities(d)</code></pre><div class="why">Builds the entities of dimension <code>d</code> (0, 1 or 2) if they do not exist yet. Cells and vertices are always there. Edges are not, so without this call the edge count is not available.</div></div>
+<div class="step"><pre><code class="language-python">domain.topology.index_map(d).size_local</code></pre><div class="why">Number of entities of dimension <code>d</code> owned by this process. On one process that is the total. The surrounding loop over <code>d</code>, the mesh creation and the printing are up to you.</div></div>
+</div>
+<p>For <code>create_unit_square</code> with \(4\times4\) squares and the default triangulation, the loop gave:</p>
+<pre class="out">topology.dim = 2
+vertices 25
+edges 56
+cells 32
+geometry.x shape (25, 3)
+cell 0 vertex ids [0 1 2]
+cell 0 coords
+ [[0.75 0.   0.  ]
+ [1.   0.   0.  ]
+ [1.   0.25 0.  ]]</pre>
+<p>Check by hand: \(5\times5=25\) vertices, \(2\cdot16=32\) triangles, and Euler's relation \(V-E+C=1\) for a disc gives \(E=25+32-1=56\).</p>
+<p>Two arrays describe the geometry, and together they are exactly the <em>point matrix</em> and <em>connectivity matrix</em> you meet in the 2D FEM lectures (look up the definitions in the compendium and build your own small example by hand).</p>
+<div class="walk">
+<div class="step"><pre><code class="language-python">domain.geometry.x</code></pre><div class="why">The point matrix: one row per mesh vertex, with columns \(x,y,z\). It always has three columns, even in 2D, and the third is zero. That is why evaluation points later must also have three columns.</div></div>
+<div class="step"><pre><code class="language-python">domain.geometry.dofmaps[0][0]</code></pre><div class="why">The connectivity matrix, row 0: the row numbers in <code>geometry.x</code> of the three corners of cell 0. Here <code>[0 1 2]</code>, with coordinates \((0.75,0),(1,0),(1,0.25)\). The numbering is chosen by FEniCSx, not by you: cell 0 is a triangle in the lower right corner, not the lower left one.</div></div>
+</div>
+<figure><img src="img/ch02_mesh.png" alt="The 4 by 4 unit square mesh with 32 triangles, each square cut by a diagonal" loading="lazy" width="500" height="500"><figcaption>The mesh used for counting. Each of the 16 squares is cut into two triangles.</figcaption></figure>
+<aside class="note"><p>Old names you may see: <code>domain.geometry.dofmap</code> (no <code>s</code>, no <code>[0]</code>) is deprecated in dolfinx 0.11. Use <code>dofmaps[0]</code>.</p></aside>
+</section>
+
+<section id="lagrange-dofs">
+<h2>2. Lagrange elements, degrees of freedom and what <code>uh.x.array</code> is</h2>
+<p>A function space in code is the finite-dimensional space \(V_h\) of the course. Its elements are determined by a finite list of numbers, the <span class="term">degrees of freedom</span> (dofs). For a <em>Lagrange element</em> of degree \(k\) every dof is the value of the function at a node. The nodes of \(P_k\) on a triangle are the three vertices, \(k-1\) points on every edge, and for \(k\ge3\) some interior points. A function in \(V_h\) is a polynomial of degree at most \(k\) on each cell, glued continuously across cell boundaries.</p>
+<p>The number of dofs on a triangle mesh with \(N_v\) vertices, \(N_e\) edges and \(N_c\) cells is</p>
+\[
+\dim V_h = N_v + (k-1)\,N_e + \frac{(k-1)(k-2)}{2}\,N_c .
+\]
+<p>On the \(4\times4\) mesh (\(N_v=25,\ N_e=56,\ N_c=32\)) this gives 25, 81, 169 for \(k=1,2,3\). The code agrees:</p>
+<div class="walk">
+<div class="step"><pre><code class="language-python">V = fem.functionspace(domain, ("Lagrange", k))</code></pre><div class="why">Builds \(V_h\). The tuple is <code>(family, degree)</code>. This is the dolfinx 0.11 spelling, with a lower-case <code>functionspace</code>.</div></div>
+<div class="step"><pre><code class="language-python">V.dofmap.index_map.size_global</code></pre><div class="why">The total number of dofs, the dimension of \(V_h\), i.e. the length of the coefficient vector \(\xi\) below.</div></div>
+<div class="step"><pre><code class="language-python">V.element.space_dimension</code></pre><div class="why">The number of dofs <em>per cell</em>: the number of local shape functions. For triangles this is 3, 6, 10 for \(k=1,2,3\).</div></div>
+</div>
+<pre class="out">P1 dofs 25 per cell 3
+P2 dofs 81 per cell 6
+P3 dofs 169 per cell 10
+formula k=1: 25
+formula k=2: 81
+formula k=3: 169</pre>
+<h3>The coefficient vector</h3>
+<p>The course writes \(u_h=\sum_{j=1}^{n}\xi_j\varphi_j\), where \(\varphi_j\) are the basis functions (hat functions for \(k=1\)). Basis function \(\varphi_j\) is the one that is 1 at node \(j\) and 0 at all other nodes. Hence \(u_h(\text{node}_i)=\xi_i\): the coefficients <em>are</em> the nodal values. In FEniCSx a <code>fem.Function</code> stores the vector \(\xi\) in <code>uh.x.array</code>, a NumPy array of length \(n\) (on one process). Nothing else is stored. When you write into <code>uh.x.array</code> you change \(\xi\). When a solver returns <code>uh</code>, the numbers it found are in this array.</p>
+<p>Which mesh point does entry \(j\) belong to? Not the \(j\)-th row of <code>geometry.x</code> in general. FEniCSx renumbers dofs for efficiency. The map is:</p>
+<div class="walk">
+<div class="step"><pre><code class="language-python">V.dofmap.cell_dofs(0)</code></pre><div class="why">The local-to-global map for cell 0: the indices in <code>uh.x.array</code> of the dofs that live on cell 0. This is the same idea as the connectivity matrix, now for dofs instead of vertices. For P1 here it returned <code>[0 1 2]</code>. For P2 it returns six numbers, three for the vertices and three for the edge midpoints.</div></div>
+<div class="step"><pre><code class="language-python">X = V.tabulate_dof_coordinates()</code></pre><div class="why">An array of shape <code>(n, 3)</code> with the position of every dof. Row \(j\) is where \(\xi_j\) lives. Use it whenever you need coordinates matched to <code>uh.x.array</code>, never <code>geometry.x</code> (they only coincide for degree 1, and even then you should not rely on it).</div></div>
+</div>
+<pre class="out">cell 0 dofs [0 1 2]
+dof coords shape (25, 3)
+first 5 dof coords
+ [[ 7.50000000e-01 -5.38557018e-18  0.00000000e+00]
+ [ 1.00000000e+00 -5.38557018e-18  0.00000000e+00]
+ [ 1.00000000e+00  2.50000000e-01  0.00000000e+00]
+ [ 7.50000000e-01  2.50000000e-01  0.00000000e+00]
+ [ 5.00000000e-01 -5.38557018e-18  0.00000000e+00]]</pre>
+<p>Look at the first row: the \(y\)-coordinate on the bottom edge is not 0 but \(-5.4\cdot10^{-18}\). Coordinates come out of floating-point arithmetic and carry rounding noise. A test <code>x[1] == 0</code> is unreliable. Use <code>np.isclose(x[1], 0)</code>, which treats numbers within a small tolerance as equal. The same noise decides, in later chapters, whether a boundary test works (see <a href="ch03.html">chapter 3</a>) and whether an angle is computed correctly (see <a href="ch05.html">chapter 5</a>).</p>
+<p>The picture below shows the numbering of P2 dofs on a tiny \(2\times2\) mesh, where you can see that vertices and edge midpoints are numbered in one list with no visible pattern.</p>
+<figure><img src="img/ch02_dofs_p2.png" alt="Scatter of the 25 P2 dof positions on a 2 by 2 mesh with the dof index printed next to each point; vertices and edge midpoints are all included" loading="lazy" width="480" height="480"><figcaption>P2 dofs on a \(2\times2\) mesh: 25 dofs, each labelled with its index in <code>uh.x.array</code>. Index 0 is a vertex at \((0.5,0)\), index 1 a vertex at \((1,0)\), index 5 a midpoint.</figcaption></figure>
+<details class="check"><summary>How many dofs does P2 have on a 2x2 mesh of the unit square split into triangles, and does that match the figure?</summary><div><p>\(N_v=9\), \(N_e=16\) (4 squares give 12 grid edges plus 4 diagonals), so \(9+16=25\). The figure shows exactly 25 labelled points.</p></div></details>
+<aside class="warn"><p><strong>Common error:</strong> <code>ValueError: could not broadcast input array from shape (25,) into shape (81,)</code>. You copied the array of a P1 function into a P2 function (<code>u2.x.array[:] = uh.x.array</code>). The two spaces have different numbers of dofs and different node positions, so the arrays cannot be copied entry by entry. Use <code>u2.interpolate(uh)</code>, which evaluates the first function at the nodes of the second space. This is the topic of <a href="#creating-functions">the next section but one</a>.</p></aside>
+</section>
+
+<section id="cell-types">
+<h2>3. Triangles versus quadrilaterals</h2>
+<p>The same dof ideas hold on quadrilaterals. The element is then \(Q_k\): polynomials of degree up to \(k\) in <em>each</em> variable. \(Q_1\) has 4 dofs per cell (the corners), \(Q_2\) has 9 (corners, edge midpoints and the cell centre).</p>
+<div class="walk">
+<div class="step"><pre><code class="language-python">dq = mesh.create_unit_square(comm, 4, 4, ct)</code></pre><div class="why">Here <code>ct</code> stands for a cell type, e.g. <code>mesh.CellType.quadrilateral</code>. It is the fourth positional argument. The default is triangles.</div></div>
+<div class="step"><pre><code class="language-python">dd = mesh.create_unit_square(comm, 4, 4, diagonal=dg)</code></pre><div class="why">For triangles you can choose how each square is cut: <code>mesh.DiagonalType.left</code>, <code>.right</code>, or <code>.crossed</code>. Crossed adds a centre vertex and uses four triangles per square.</div></div>
+</div>
+<pre class="out">Q1 dofs 25 per cell 4 cells 16
+Q2 dofs 81 per cell 9 cells 16
+DiagonalType.left cells 32 vertices 25
+DiagonalType.right cells 32 vertices 25
+DiagonalType.crossed cells 64 vertices 41
+
+<p>The counts on the \(4\times4\) mesh: Q1 has the same 25 dofs as P1 (same vertices) but only 16 cells, because each square is one cell. Q2 has 81, the same as P2. The crossed mesh has 64 cells and 41 vertices (25 grid vertices plus 16 square centres).</p>
+<aside class="note"><p>A quadrilateral cell is a map of a reference square, and the bilinear shape functions are mapped along. The shape-function and mapping ideas are in the lectures on unstructured meshes. Here we only use the fact that a degree-\(k\) element is chosen by the same <code>("Lagrange", k)</code> tuple whatever the cell type: FEniCSx looks at the mesh to decide between \(P_k\) and \(Q_k\).</p></aside>
+<details class="check"><summary>Why does P1 on the crossed mesh have 41 dofs but Q1 on the quadrilateral mesh only 25?</summary><div><p>P1 and Q1 both put one dof at each vertex. The crossed mesh has 16 extra vertices (the square centres), the quadrilateral mesh does not.</p></div></details>
+</section>
+
+<section id="creating-functions">
+<h2>4. Creating and filling Functions</h2>
+<p>A <code>fem.Function(V)</code> is a vector \(\xi\) of zeros plus the knowledge of how to turn it into a function on \(\Omega\). Three ways to fill it.</p>
+<div class="walk">
+<div class="step"><pre><code class="language-python">g = lambda x: np.cos(3 * x[0]) * np.sin(2 * x[1])</code></pre><div class="why">Our test function, \(g(x,y)=\cos(3x)\sin(2y)\), written as a Python function of one argument <code>x</code>. FEniCSx calls it <em>once</em> with an array of shape <code>(3, n)</code>: row 0 holds all \(x\)-coordinates, row 1 all \(y\)-coordinates. So the body must use NumPy vector operations (<code>np.cos</code>, not <code>math.cos</code>) and return an array of length \(n\).</div></div>
+<div class="step"><pre><code class="language-python">uh.interpolate(g)</code></pre><div class="why">Sets \(\xi_j=g(\text{node}_j)\) for every dof. This is the <span class="term">nodal interpolant</span> of \(g\) in \(V_h\) from the lectures. The printed check below compares the array with \(g\) at <code>tabulate_dof_coordinates</code> and finds them equal.</div></div>
+<div class="step"><pre><code class="language-python">c.x.array[:] = 3.0</code></pre><div class="why">Fill the array directly. The slice <code>[:]</code> writes into the existing array. This gives a constant function. Use it when you need a function with a fixed value, for example a starting guess.</div></div>
+<div class="step"><pre><code class="language-python">a2.interpolate(a1)</code></pre><div class="why">Interpolate <em>another Function</em>, possibly from a different space. FEniCSx evaluates <code>a1</code> at the nodes of <code>a2</code>'s space. Going from P1 to P2 is exact, since every P1 function is also a P2 function. Going from P2 to P1 keeps only the vertex values, so information is lost.</div></div>
+</div>
+<pre class="out">uh.x.array[:3] [ 6.76614626e-18  1.06633481e-17 -4.74627686e-01]
+g at dofs[:3] [ 6.76614626e-18  1.06633481e-17 -4.74627686e-01]
+equal: True
+constant: 3.0 3.0
+P1->P2 max diff vs linear: 4.440892098500626e-16
+P2 x^2 -> P1 -> P2: max change 0.015625000000000333
+</pre>
+<p>The first lines of the \(\xi\) vector are \(6.8\cdot10^{-18}\), not 0, again because of coordinate noise: these nodes lie on \(y=0\), where \(g=0\) exactly, but the stored \(y\) is about \(-5\cdot10^{-18}\). For the P2-to-P1 test I interpolated \(x^2\) into P2, then into P1, and back into P2. The result differs from the original by 0.0156 \(=h^2/4\) with \(h=1/4\): the P1 interpolant of \(x^2\) is off by exactly that amount at the midpoint of a horizontal edge. P1 values at vertices are exact, but the middle of an edge is not a P1 node.</p>
+<h3>Vector-valued spaces and block size</h3>
+<div class="walk">
+<div class="step"><pre><code class="language-python">W = fem.functionspace(domain, ("Lagrange", 1, (2,)))</code></pre><div class="why">The third entry <code>(2,)</code> is the <em>shape</em> of the value: a vector with 2 components. Each node now carries two numbers, so there are \(2\times25=50\) entries in the array. The number 2 is the <span class="term">block size</span>, <code>W.dofmap.index_map_bs</code>. The array stores the components node by node: \((w_x,w_y)\) of node 0, then of node 1, and so on.</div></div>
+<div class="step"><pre><code class="language-python">w.interpolate(lambda x: np.vstack((x[0], -x[1])))</code></pre><div class="why">For a vector space the lambda must return an array of shape <code>(2, n)</code>. <code>np.vstack</code> stacks two rows. Returning only <code>x[0]</code> gives the error shown below.</div></div>
+</div>
+<pre class="out">block size 2 array length 50 index_map size 25
+w array[:6] [ 7.50000000e-01  5.38557018e-18  1.00000000e+00  5.38557018e-18
+  1.00000000e+00 -2.50000000e-01]</pre>
+<aside class="warn"><p><strong>Common error:</strong> <code>RuntimeError: Interpolation data has the wrong shape/size.</code> The lambda returned <code>x[0]</code>, an array of length \(n\), but the space expects 2 rows. Fix: return a <code>(2, n)</code> array.</p></aside>
+<aside class="warn"><p><strong>Common error:</strong> <code>TypeError: interpolate_f(): incompatible function arguments. The following argument types are supported: ...</code> followed by <code>Invoked with types: dolfinx.cpp.fem.Function_float64, ndarray, NoneType</code>. The lambda returned a plain number (<code>lambda x: 1.0</code>) instead of an array with one value per point. The message talks about C++ types but the cause is always the return value. Fix: <code>lambda x: 1.0 + 0*x[0]</code> so the result has the right length.</p></aside>
+<div class="legacy"><p><strong>Old FEniCS syntax you will find online:</strong> <code>FunctionSpace(mesh, "P", 1)</code>, <code>VectorFunctionSpace(mesh, "P", 1)</code> and <code>Expression("cos(3*x[0])*sin(2*x[1])", degree=2)</code>. In dolfinx you use <code>fem.functionspace</code> with a shape tuple, and Python lambdas (or UFL expressions) instead of C-string expressions.</p></div>
+</section>
+
+<section id="interpolation-error">
+<h2>5. Interpolation is not exact</h2>
+<p>A \(P_k\) function cannot reproduce an arbitrary \(g\), so \(I_h g\ne g\) in general. The lectures show that for smooth \(g\) the interpolation error behaves like \(h^{k+1}\) in the maximum norm. We can see this directly. The error in max-norm is the largest gap between \(g\) and \(I_hg\) over all of \(\Omega\), not only at the nodes (where it is zero). To estimate it, interpolate both \(I_hg\) and \(g\) into a much richer space (degree 5 here) and compare the arrays:</p>
+<div class="walk">
+<div class="step"><pre><code class="language-python">fw.interpolate(f)</code></pre><div class="why">The Function <code>f</code> holds \(I_hg\) in a P\(k\) space; <code>fw</code> lives in a P5 space on the same mesh. This samples \(I_hg\) at many extra points per cell (exactly, because P\(k\subset\) P5 for \(k\le5\)). The same call with <code>g</code> instead of <code>f</code> in another P5 Function gives samples of \(g\). The max of the absolute difference of the two arrays is the estimate. The loop over meshes and degrees is yours to write.</div></div>
+</div>
+<pre class="out">N=4 P1 9.36e-02 P2 6.31e-03 P3 4.99e-04
+N=8 P1 2.43e-02 P2 8.08e-04 P3 3.16e-05
+N=16 P1 6.13e-03 P2 1.01e-04 P3 1.98e-06
+N=32 P1 1.54e-03 P2 1.27e-05 P3 1.24e-07
+</pre>
+<p>Each halving of \(h\) divides the P1 error by about 4, the P2 error by about 8 and the P3 error by about 16, i.e. rates \(h^2,h^3,h^4\), matching \(h^{k+1}\). Raising the degree is far more effective than refining for this smooth \(g\): P3 on the \(4\times4\) mesh (169 dofs) is already more accurate than P1 on the \(32\times32\) mesh (1089 dofs). Because the numbers are sampled at the dofs of a degree-5 space, they slightly underestimate the true maximum, but the pattern is what matters.</p>
+<details class="check"><summary>The interpolant of \(g\) has error exactly 0 at the nodes. Why is the printed error not 0?</summary><div><p>The printed number is the largest error at the <em>extra</em> sample points of the P5 space, which lie inside cells and on edges, away from the P\(k\) nodes. Between nodes the interpolant is a polynomial and \(g\) is not.</p></div></details>
+<p>A function that jumps is not continuous, so no continuous P1 function can match it. Try that yourself in the exercises.</p>
+</section>
+
+<section id="evaluating">
+<h2>6. Evaluating a Function at a point</h2>
+<p>To read \(u_h(0.3,0.4)\) we must find which cell contains the point, then evaluate the local polynomial there. FEniCSx splits this into three steps, because on a large mesh finding the cell is the expensive part.</p>
+<div class="walk">
+<div class="step"><pre><code class="language-python">tree = geometry.bb_tree(dom, dom.topology.dim)</code></pre><div class="why">A <em>bounding-box tree</em>: a search structure that stores a box around every cell. Build it once per mesh.</div></div>
+<div class="step"><pre><code class="language-python">cand = geometry.compute_collisions_points(tree, pts)</code></pre><div class="why">For each point, the cells whose <em>box</em> contains it. A box is bigger than a triangle, so these are only candidates. <code>pts</code> must be an array of shape <code>(N, 3)</code> of type float64.</div></div>
+<div class="step"><pre><code class="language-python">coll = geometry.compute_colliding_cells(dom, cand, pts)</code></pre><div class="why">Filters the candidates to the cells that really contain the point. <code>coll.links(i)</code> is the list of cell indices for point \(i\). The list has one entry for a point inside a cell, <em>several</em> for a point on an edge or vertex (the point \((0.5,0.5)\) of the \(4\times4\) mesh is a vertex touching 6 cells), and is <em>empty</em> for a point outside the mesh. Always check for emptiness before you use the result.</div></div>
+<div class="step"><pre><code class="language-python">uh.eval(pts[i:i+1], c[:1].astype(np.int32))</code></pre><div class="why">Evaluates at point <code>i</code> using one chosen cell <code>c</code>. The cell array must be of type <code>int32</code>. The result is an array of shape (1, number of components). For a continuous function it does not matter which of several cells you take.</div></div>
+</div>
+<p>I evaluated the P1 and P2 interpolants of \(g\) from section 4 at the points \((0.3,0.4)\) and \((0.9,0.1)\) on the \(4\times4\) mesh:</p>
+<pre class="out">P1 eval [ 0.39849877 -0.18985107] exact [ 0.4459157  -0.17961141]
+P2 eval [ 0.44489011 -0.17808326] exact [ 0.4459157  -0.17961141]
+cells found per point:
+[[np.int32(17)], [np.int32(0)]]
+outside point: [nan]
+cells at (0.5,0.5): [np.int32(17), np.int32(13), np.int32(21), np.int32(10), np.int32(18), np.int32(14)]
+</pre>
+<p>The NaN on the last-but-one line is from my own wrapper, which returned NaN when <code>links(i)</code> was empty. FEniCSx does not do that for you. At \((0.3,0.4)\) the P2 value 0.4449 is close to the exact 0.4459, the P1 value 0.3985 is clearly worse, as the table of section 5 predicts.</p>
+<aside class="warn"><p><strong>Common error:</strong> <code>ValueError: Coordinate(s) for Function evaluation must have length 3.</code> You passed points of shape <code>(N, 2)</code>. Add a third column of zeros. The same applies to <code>geometry.x</code>, which is why it has three columns.</p></aside>
+<aside class="warn"><p><strong>Silent error:</strong> <code>uh.eval</code> does not check that the point lies in the cell you give it. If you pass cell 0 for a point that is not in cell 0, you get a number, extrapolated from that cell's polynomial, and no error. My test with the point \((0.3,0.4)\) and cell 0 printed <code>[0.3]</code> for a function \(u_h=x\), and the value is only correct there because that function is linear. For a curved function the number would be wrong and you would not notice. Always take the cell from <code>compute_colliding_cells</code>.</p></aside>
+<h3>The trap: <code>uh(x)</code> is not evaluation</h3>
+<p>In ordinary Python it is natural to call a function to evaluate it, and in legacy FEniCS <code>uh(0.3, 0.4)</code> worked. In dolfinx a call such as the one below does not evaluate anything:</p>
+<pre class="frag"><code class="language-python">f([0.3, 0.4, 0.0])</code></pre>
+<p>A <code>fem.Function</code> is also a UFL expression, and calling a UFL object tries to substitute values into a symbolic formula. It prints the warning</p>
+<pre class="out">UserWarning: Couldn't map 'f' to a float, returning ufl object without evaluation.</pre>
+<p>and does not give you a number. In my test the call also never returned (I stopped it after 30 seconds). So if a script seems to hang right after this warning, look for a call of this kind. Use the three-step procedure above.</p>
+<div class="legacy"><p><strong>Old FEniCS syntax you will find online:</strong> <code>u(0.3, 0.4)</code> to evaluate at a point. Not valid for evaluation in dolfinx.</p></div>
+<details class="check"><summary>You evaluate at a point on the edge between two cells and <code>links(i)</code> has two entries. Which should you use?</summary><div><p>Either. A Lagrange function is continuous, so both cells give the same value up to rounding. This is not true for discontinuous spaces such as DG0 (next section), where the answer depends on the cell.</p></div></details>
+</section>
+
+<section id="derived-quantities">
+<h2>7. Derived quantities: the gradient</h2>
+<p>The gradient of a P1 function is constant on each cell, so it lives naturally in a space of <em>piecewise constants</em>, called DG0 (discontinuous Galerkin, degree 0). There is one dof per cell and no continuity between cells. For a vector gradient we want a vector-valued DG0 space.</p>
+<div class="walk">
+<div class="step"><pre><code class="language-python">Wg = fem.functionspace(domain, ("DG", 0, (2,)))</code></pre><div class="why">Piecewise constant vectors with 2 components: one vector per cell, so the array has \(2\times32=64\) entries on the \(4\times4\) mesh.</div></div>
+<div class="step"><pre><code class="language-python">expr = fem.Expression(ufl.grad(q), Wg.element.interpolation_points)</code></pre><div class="why">A <code>fem.Expression</code> is a UFL formula (here \(\nabla q\)) together with the points where it should be evaluated. Passing the interpolation points of the target space says: evaluate where DG0 needs its values.</div></div>
+<div class="step"><pre><code class="language-python">dq.interpolate(expr)</code></pre><div class="why">Evaluate the expression and store the result in the Function <code>dq</code>. <code>dq.x.array.reshape(-1, 2)</code> then has one row \((\partial_xq,\partial_yq)\) per cell.</div></div>
+</div>
+<p>I used \(q=\) the P1 interpolant of \(x^2+3y\). Then \(\partial_y q=3\) on every cell (true: the check printed <code>True</code> for all 32 cells), and \(\partial_xq\) is the slope of the interpolated \(x^2\). For cell 0 (with vertices at \(x=0.75,1,1\)) the value is \((1-0.5625)/0.25=1.75\), versus the exact \(2x\) at the cell midpoint \(2\cdot0.9167=1.83\):</p>
+<pre class="out">grad shape (32, 2)
+cell 0 grad [1.75 3.  ] midpoint [0.91666667 0.08333333 0.        ]
+second component all 3? True</pre>
+<p>So the gradient of a P1 function is a piecewise constant that approximates the true gradient with error of order \(h\), one power less than the function itself. This matters when you judge errors in the gradient (the \(H^1\) seminorm) in <a href="ch04.html">chapter 4</a>.</p>
+<aside class="note"><p>In legacy FEniCS you wrote <code>project(grad(u), W)</code>. The function <code>project</code> no longer exists in dolfinx. If you need a <em>continuous</em> gradient, you solve an \(L^2\)-projection yourself: find \(p\in V_h\) with \((p,r)=(\nabla u_h, r)\) for all test functions \(r\), i.e. a mass-matrix system \(M\xi=b\). The matrix and load vector are assembled by the same machinery as for a Poisson problem (<a href="ch01.html">chapter 1</a>); you only change the forms. The cellwise gradient above needs no solve at all.</p></aside>
+</section>
+
+<section id="plotting">
+<h2>8. Looking at your solution</h2>
+<p>Two plotting routes: PyVista (3D, interactive, what the course scripts use) and matplotlib (2D, always available in the environment). Both need the function values and the mesh in a format they understand. I give the pieces and leave the assembly of a full plot to you.</p>
+<h3>PyVista</h3>
+<div class="walk">
+<div class="step"><pre><code class="language-python">gr = pyvista.UnstructuredGrid(*plot.vtk_mesh(Vk))</code></pre><div class="why"><code>plot.vtk_mesh(Vk)</code> returns three arrays (cells, cell types, points) describing the mesh in VTK's format. <em>It takes the function space, not the mesh</em>, so that it creates one VTK point per dof. For degree 2 that means the edge midpoints are points too. The star <code>*</code> unpacks the three arrays into the three arguments of <code>UnstructuredGrid</code>.</div></div>
+<div class="step"><pre><code class="language-python">gr.point_data["u"] = f.x.array.real</code></pre><div class="why">Attach \(\xi\) as a named point value. This works directly because the VTK points are the dofs in the same order as <code>f.x.array</code>. (<code>.real</code> because the array may be complex in a complex-valued build of dolfinx.) The label <code>"u"</code> is your own choice.</div></div>
+<div class="step"><pre><code class="language-python">w = gr.warp_by_scalar("u", factor=1.0)</code></pre><div class="why">Moves every point up by factor times the value, so that a 2D function becomes a surface in 3D. Choose the factor so that the picture is neither flat nor spiky. Without warping, give the grid to a plotter as it is and the values appear as colour.</div></div>
+</div>
+<p>To show the grid, create a <code>pyvista.Plotter</code>, add the grid with <code>add_mesh</code> (option <code>show_edges=True</code> draws the cell edges) and call <code>show()</code>. On a computer without a screen (a remote server, or WSL without a display) set <code>pyvista.OFF_SCREEN = True</code> and call <code>screenshot("name.png")</code> instead, which writes an image file. Keep the window size around \(800\times600\) pixels so that the files stay small.</p>
+<figure><img src="img/ch02_p1_p2_warp.png" alt="Two warped surfaces of the interpolant of g on a 4 by 4 mesh, left P1 with flat triangles and right P2 with curved smoother surface, both coloured from about -1 to 1" loading="lazy" width="1000" height="500"><figcaption>The interpolants of \(g=\cos(3x)\sin(2y)\) on the same \(4\times4\) mesh, warped by the value. Left: P1 (flat triangles, kinks along edges). Right: P2 (curved). The P2 grid has more VTK points because it has more dofs.</figcaption></figure>
+<h3>matplotlib</h3>
+<p>For P1 the dof coordinates and the vertex coordinates coincide in my test (the script printed <code>True</code> for <code>np.allclose(Xp, finer.geometry.x)</code>), so a triangulation can be built from the vertex arrays and the connectivity matrix and the values plotted:</p>
+<div class="walk">
+<div class="step"><pre><code class="language-python">tri = mtri.Triangulation(Xp[:, 0], Xp[:, 1], finer.geometry.dofmaps[0])</code></pre><div class="why">Triangulation from \(x\), \(y\) and the connectivity matrix: this is the point matrix and connectivity matrix of the lectures fed to matplotlib. Because it uses vertex data, only P1 values (one per vertex) fit. For higher degrees, plot the dof coordinates as a scatter, or evaluate the function on a grid as in the line plot below.</div></div>
+<div class="step"><pre><code class="language-python">cs = axs[0].tricontourf(tri, u1.x.array, levels=15)</code></pre><div class="why">Filled contour plot of the values over the triangulation. <code>axs[0]</code> is one panel of a matplotlib figure that you create. Remember to call <code>set_aspect("equal")</code> to keep squares square.</div></div>
+</div>
+<p>To plot along a line, make \(N\) points \((t,0.4,0)\), find cells and evaluate with the procedure of section 6.</p>
+<figure><img src="img/ch02_contour.png" alt="Left: filled contour plot of the P1 interpolant of g on a 16 by 16 mesh. Right: line plot along y equal 0.4 of the P2 interpolant and the exact function, which lie on top of each other" loading="lazy" width="800" height="336"><figcaption>Left: <code>tricontourf</code> of the P1 interpolant on a \(16\times16\) mesh. Right: the P2 interpolant sampled along \(y=0.4\) with <code>eval</code>, dashed the exact \(g\).</figcaption></figure>
+<details class="check"><summary>Why does <code>plot.vtk_mesh</code> take <code>V</code> and not <code>domain</code> for plotting a P2 function?</summary><div><p>A P2 function has values at edge midpoints too. The VTK grid must have one point for every entry of <code>f.x.array</code>, in the same order. Built from the function space, it does. Built from the mesh, it would have only the vertices and the array length would not match.</p></div></details>
+</section>
+
+<section id="mpi-preview">
+<h2>9. Preview: several processes and ghost dofs</h2>
+<p>FEniCSx is designed to run in parallel with MPI. If you start the same script with <code>mpirun -n 2 python script.py</code>, two copies run, and the mesh is split between them. Each process knows its own cells and the dofs on them. Dofs on the border between the two parts are needed by both. The process that <em>owns</em> a border dof stores the master value and the other process keeps a copy, a <span class="term">ghost</span>.</p>
+<div class="walk">
+<div class="step"><pre><code class="language-python">im = V.dofmap.index_map</code></pre><div class="why">The index map of the function space. It stores the ownership information.</div></div>
+<div class="step"><pre><code class="language-python">im.size_local</code></pre><div class="why">Number of dofs this process <em>owns</em>. These are the first entries of <code>uh.x.array</code>.</div></div>
+<div class="step"><pre><code class="language-python">im.num_ghosts</code></pre><div class="why">Number of ghost dofs on this process. They are stored after the owned ones, so <code>uh.x.array.size</code> is the sum of the two.</div></div>
+</div>
+<p>I ran a P1 space on the \(4\times4\) mesh with 2 processes. Each rank also printed the integral of \(u_h=x\) over its own cells, and the sum:</p>
+<pre class="out">rank 0: owned dofs 11, ghosts 8, array length 19, global 25
+rank 1: owned dofs 14, ghosts 5, array length 19, global 25
+rank 0: local cells 16
+rank 1: local cells 16
+rank 0: local integral 0.1250
+rank 1: local integral 0.3750
+rank 0: after allreduce 0.5000
+rank 1: after allreduce 0.5000
+</pre>
+<p>Read the numbers. The 25 global dofs split 11 + 14. Each process has 19 array entries (owned plus ghosts), so the array lengths do not add up to 25: ghost entries are counted twice. Each process integrated over only its own 16 cells, and the true value \(\int_\Omega x\,dx=0.5\) appears only after the two partial sums are added. A communication step that sums numbers over all processes is called a <em>reduction</em> (<code>allreduce</code> in <code>mpi4py</code>). Any number computed by integration (an error, a norm, a total mass) needs one. We use it in <a href="ch04.html">chapter 4</a>. Likewise a maximum over <code>uh.x.array</code> must only look at the owned part, and then be reduced.</p>
+<aside class="note"><p>On a single process (the usual case for the course) ghosts do not exist: <code>num_ghosts</code> is 0 and everything above reduces to a normal NumPy array.</p></aside>
+</section>
+
+<section id="selfcheck">
+<h2>10. Self-checks and exercises</h2>
+<details class="check"><summary>A P2 Function on a mesh has <code>uh.x.array.size</code> equal to 81. Is the number of mesh vertices 81?</summary><div><p>No. For P2 the array holds vertex values and edge-midpoint values. The vertex count is smaller (25 on the \(4\times4\) triangle mesh).</p></div></details>
+<details class="check"><summary>You interpolate with <code>lambda x: x[0]*x[1]</code> into a space with block size 2. What happens, and why?</summary><div><p>The lambda returns shape <code>(n,)</code> but the space expects <code>(2, n)</code>, so you get <code>RuntimeError: Interpolation data has the wrong shape/size.</code></p></div></details>
+<details class="check"><summary>In the figure of section 2, dof 7 sits at \((0.75,0.5)\). Is \(\xi_7\) the value at row 7 of <code>geometry.x</code>?</summary><div><p>No. Positions are given by <code>tabulate_dof_coordinates()</code>. Dof 7 is an edge midpoint, so it is not a vertex at all.</p></div></details>
+<div class="try"><h3>Try it</h3><ol>
+<li>Count the dofs of P2 on an \(8\times8\) triangle mesh <em>by the formula first</em> (you need \(N_v\) and \(N_e\)), then print <code>size_global</code> and compare. Do the same for P3.</li>
+<li>Find the dof of a P2 space on a \(16\times16\) mesh that is closest to \((0.5,0.5)\) and print its index and coordinates. Is the closest dof exactly at the centre?</li>
+<li>Interpolate a function that jumps, e.g. 0 for \(x<0.5\) and 1 for \(x\ge0.5\), into P1 on a mesh with an even and a mesh with an odd number of squares per side. Plot both. What do you see near \(x=0.5\)? How does the interpolant compare to the jump?</li>
+</ol>
+<details><summary>Hints</summary><div>
+<p>(1) Edges on an \(n\times n\) grid with diagonals: horizontal \(n(n+1)\), vertical \(n(n+1)\), diagonal \(n^2\).</p>
+<p>(2) <code>np.linalg.norm</code> along axis 1 of the difference between the coordinate array and the point, then <code>np.argmin</code>. Mind that the coordinates have 3 columns.</p>
+<p>(3) <code>np.where</code> picks values by a condition. The nodes decide the values, so think about which nodes lie exactly on \(x=0.5\) and what the interpolant does between nodes.</p>
+</div></details></div>
+</section>
+
+<section id="summary">
+<h2>What you learned</h2>
+<ul>
+<li>A mesh is entities of several dimensions. <code>geometry.x</code> is the point matrix and <code>geometry.dofmaps[0]</code> the connectivity matrix.</li>
+<li>A Lagrange space \(V\) of degree \(k\) has \(\dim V_h=N_v+(k-1)N_e+\tfrac{(k-1)(k-2)}{2}N_c\) dofs on triangles.</li>
+<li><code>uh.x.array</code> is the coefficient vector \(\xi\); its order is not the vertex order, <code>V.tabulate_dof_coordinates()</code> says where each entry sits.</li>
+<li>Q1 and Q2 on quadrilaterals have 4 and 9 dofs per cell. The diagonal option changes the triangle count.</li>
+<li>Interpolation: lambda with shape <code>(3, n)</code> input and matching output, from another Function, or direct array fill. P1 to P2 is exact, P2 to P1 is not. Interpolation errors decay like \(h^{k+1}\).</li>
+<li>Evaluate a point with the bounding-box tree, colliding cells and <code>eval</code>; <code>uh(x)</code> is not evaluation.</li>
+<li>Gradients of P1 functions are piecewise constants, produced with <code>fem.Expression</code> into DG0.</li>
+<li>Plot with PyVista (from <code>vtk_mesh(V)</code>) or matplotlib, and know that parallel runs split owned and ghost dofs and need a reduction.</li>
+</ul>
+<p>Next: <a href="ch03.html">Chapter 3, Boundary conditions</a>.</p>
+</section>
+
+<div class="done-row"><label><input type="checkbox" data-done="ch02"> Mark chapter 2 as done (saved in this browser only)</label></div>
+<div class="pager"><a class="prev" href="ch01.html"><small>Previous</small>Chapter 1: Your first FEniCSx program: from strong form to weak form to code</a><a class="next" href="ch03.html"><small>Next</small>Chapter 3: Boundary conditions</a></div>
+</div></main>
+<footer class="site-foot band"><div class="wrap">
+<p>Unofficial study material for DA5001 Numerical Analysis II. Code runs on your own computer in the <code>fenicsx-env</code> environment (dolfinx 0.11, Python 3.12). Not affiliated with the course page or compendium.</p>
+</div></footer>
+</body>
+</html>
