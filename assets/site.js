@@ -25,24 +25,14 @@ function copyText(text,btn){
   if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text).then(ok,fallback)}else fallback();
 }
 function setupCode(){
-  document.querySelectorAll("pre.cmd").forEach(function(pre){
-    var wrap=document.createElement("div");wrap.className="pre-wrap";
-    pre.parentNode.insertBefore(wrap,pre);
-    wrap.appendChild(pre);
-    var box=document.createElement("div");box.className="btns";
-    var b=document.createElement("button");b.type="button";b.className="copy";b.textContent="Copy";
-    b.addEventListener("click",function(){copyText(pre.innerText.replace(/\n$/,""),b)});
-    box.appendChild(b);wrap.appendChild(box);
-  });
-}
-
-function setupCodeCopy(){
-  document.querySelectorAll("pre.frag, .walk .step > pre").forEach(function(pre){
-    var code=pre.querySelector("code")||pre;
+  document.querySelectorAll("pre.cmd, pre.frag, .walk .step > pre, pre.out").forEach(function(pre){
+    var code=pre.querySelector("code");
+    var plain=code?null:pre.textContent;
     var b=document.createElement("button");b.type="button";b.className="codecopy";b.textContent="Copy";
-    b.setAttribute("aria-label","Copy this code");
-    b.addEventListener("click",function(e){e.stopPropagation();copyText(code.innerText.replace(/\n$/,""),b)});
+    b.setAttribute("aria-label","Copy to clipboard");
+    b.addEventListener("click",function(e){e.stopPropagation();copyText((code?code.innerText:plain).replace(/\n+$/,""),b)});
     b.addEventListener("keydown",function(e){e.stopPropagation()});
+    pre.classList.add("has-copy");
     pre.appendChild(b);
   });
 }
@@ -96,7 +86,7 @@ function highlight(){
 
 document.addEventListener("DOMContentLoaded",function(){
   setupTheme();setupDone();setupFilter();setupWalk();
-  setupCode();setupCodeCopy();
+  setupCode();
   var CDN="https://cdn.jsdelivr.net/npm/";
   loadScript(CDN+"@highlightjs/cdn-assets@11.9.0/highlight.min.js",highlight);
   if(document.querySelector("main")){

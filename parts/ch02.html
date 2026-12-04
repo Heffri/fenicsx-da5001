@@ -82,8 +82,7 @@ first 5 dof coords
 Q2 dofs 81 per cell 9 cells 16
 DiagonalType.left cells 32 vertices 25
 DiagonalType.right cells 32 vertices 25
-DiagonalType.crossed cells 64 vertices 41
-
+DiagonalType.crossed cells 64 vertices 41</pre>
 <p>The counts on the \(4\times4\) mesh: Q1 has the same 25 dofs as P1 (same vertices) but only 16 cells, because each square is one cell. Q2 has 81, the same as P2. The crossed mesh has 64 cells and 41 vertices (25 grid vertices plus 16 square centres).</p>
 <aside class="note"><p>A quadrilateral cell is a map of a reference square, and the bilinear shape functions are mapped along. The shape-function and mapping ideas are in the lectures on unstructured meshes. Here we only use the fact that a degree-\(k\) element is chosen by the same <code>("Lagrange", k)</code> tuple whatever the cell type: FEniCSx looks at the mesh to decide between \(P_k\) and \(Q_k\).</p></aside>
 <details class="check"><summary>Why does P1 on the crossed mesh have 41 dofs but Q1 on the quadrilateral mesh only 25?</summary><div><p>P1 and Q1 both put one dof at each vertex. The crossed mesh has 16 extra vertices (the square centres), the quadrilateral mesh does not.</p></div></details>
